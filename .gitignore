@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.log
+.cache/
+models/
+checkpoints/
+outputs/
+temp/
+.DS_Store
+Thumbs.db
+dist/
+install-profile.json
