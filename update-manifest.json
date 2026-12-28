@@ -1,5 +1,7 @@
 {
-  "version": "1.1.0",
-  "package_url": "https://github.com/JosueTwT/FrameForge-Studio/releases/download/v1.1.0/FrameForge-Studio-1.1.0-Windows-JosueTwT-FINAL.zip",
-  "notes": "Primera publicación oficial de FrameForge Studio."
+  "version": "1.2.0",
+  "package_url": "https://github.com/JosueTwT/FrameForge-Studio/releases/download/v1.2.0/FrameForge-Studio-1.2.0-Windows.zip",
+  "sha256": "3712d072350e6eb4ed1acf42c7e4d95003bc9855dadb7e846bffe559aa2bc797",
+  "setup_url": "https://github.com/JosueTwT/FrameForge-Studio/releases/download/v1.2.0/FrameForge-Studio-1.2.0-Setup.exe",
+  "notes": "Instalador renovado, perfiles CPU/NVIDIA/Color, cambio de motor y verificación de actualizaciones."
 }
