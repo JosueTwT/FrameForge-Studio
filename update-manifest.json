@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0",
-  "package_url": "https://github.com/JosueTwT/FrameForge-Studio/releases/download/v1.4.0/FrameForge-Studio-1.4.0-Windows.zip",
-  "sha256": "3e8089ae85036d1f6a48bd5be5ae103aa40e4b21f8c64b45958baeff6b28329c",
-  "setup_url": "https://github.com/JosueTwT/FrameForge-Studio/releases/download/v1.4.0/FrameForge-Studio-1.4.0-Setup.exe",
-  "notes": "Vista previa interactiva, mejoras de exportaci\u00f3n, correcci\u00f3n de SAM 2 y avisos de actualizaci\u00f3n al iniciar."
+  "version": "2.0.0",
+  "package_url": "https://github.com/JosueTwT/FrameForge-Studio/releases/download/v2.0.0/FrameForge-Studio-2.0.0-Windows.zip",
+  "sha256": "59a63f9e55d489b257243f65a56b8317ff1e1fe7138bd2743725fe21c7ad03f3",
+  "setup_url": "https://github.com/JosueTwT/FrameForge-Studio/releases/download/v2.0.0/FrameForge-Studio-2.0.0-Setup.exe",
+  "notes": "Novedades de FrameForge Studio 2.0\n\n\u2022 Editor Qt con visor central, inspector, miniaturas y un icono propio para Windows.\n\u2022 Proyectos .ffproj port\u00e1tiles con varias animaciones, marcas, ajustes y recortes procesados.\n\u2022 Importaci\u00f3n de secuencias PNG y exportaci\u00f3n con nombre.\n\u2022 Bedrock HUD con activadores por t\u00edtulo, atlas, tiempos por cuadro y paquete .mcpack.\n\u2022 Importaci\u00f3n de paquetes HUD exportados por FrameForge 2.0.\n\u2022 Modo Solo muerte basado en el HUD de referencia, sin ruletas.\n\nLa actualizaci\u00f3n instala Qt por internet. Guarda el proyecto antes de instalar. Los paquetes de recursos no detectan muertes por s\u00ed solos.\n"
 }
