@@ -1,25 +1,49 @@
-# FrameForge Studio 1.4.0
+# FrameForge Studio
 
-Video → animaciones transparentes en Windows 10/11 x64. Procesamiento local.
+**De un clip a una animación transparente para Minecraft.** Marca el objeto, revisa el recorte y reúne varias animaciones en un proyecto local de Windows.
 
-## Para usuarios
-Descarga el EXE de [Releases](https://github.com/JosueTwT/FrameForge-Studio/releases). El asistente ofrece:
-- **CPU + SAM 2**: selección y seguimiento por IA. Compatible con equipos Intel/AMD sin NVIDIA, instala PyTorch CPU, sin CUDA. Tiny es el modelo más ligero; prueba clips cortos.
-- **NVIDIA + SAM 2**: PyTorch CUDA 12.8 para NVIDIA compatible. También puedes seleccionar CPU en el programa.
-- **Color**: sin PyTorch/SAM 2 en instalación nueva, ideal para fondos uniformes y efectos brillantes.
+[Descargar la última versión](https://github.com/JosueTwT/FrameForge-Studio/releases/latest) · [Notas de versión](CHANGELOG.md) · [Informar de un problema](https://github.com/JosueTwT/FrameForge-Studio/issues)
 
-En la aplicación puedes elegir CPU o NVIDIA si el motor está instalado, cambiar a Color sin descargar nada, o pulsar **Cambiar motor…** para instalar/cambiar las dependencias. Color no elimina automáticamente dependencias de una instalación previa. No pierdes los pesos/modelos descargados al cambiar.
-El instalador intenta instalar Python 3.11 para el usuario si no existe. Requiere internet.
+![El editor de FrameForge con una animación de corazón y el inspector de Bedrock](editor.png)
 
-## Para el dueño del repositorio
-1. Extrae el ZIP **GitHub Source** de 1.4.0 y sube su contenido (incluida la carpeta oculta `.github/workflows/`) a la raíz de la rama `main`. No subas el ZIP como único archivo.
-2. En GitHub, entra a **Actions → FrameForge Windows Release → Run workflow**, elige main. Marca publish para crear el release y actualizar el manifiesto automáticamente. Si solo quieres probar la compilación, desmarca publish.
-3. Cuando termine, Releases debe mostrar v1.4.0 con `FrameForge-Studio-1.4.0-Setup.exe` (para el público) y el ZIP (para el actualizador). El workflow publica el manifiesto SHA-256 después de crear los assets.
-4. Si GitHub impide publicar, revisa Settings → Actions → General: Actions deben estar permitidas y las políticas del repositorio deben permitir que el workflow tenga acceso contents:write. Si la protección de main impide el commit automático, descarga el artifact FrameForge-Windows y publica su update-manifest.json manualmente después de subir ambos assets. No modifiques el ZIP publicado o el hash dejará de coincidir.
-5. No publiques secretos/tokens, modelos, videos ni .venv. Conserva el manifiesto publicado en main hasta que termine el flujo.
+## Primer proyecto
 
-## Pruebas
-`python test_engine.py` y `python test_updater.py`. El motor de video y la validación de rutas ZIP se han probado; el instalador EXE se compila en Windows en GitHub Actions y debe probarse en Windows antes de compartirlo. No está firmado digitalmente.
-El paquete de actualización usa SHA-256 para comprobar integridad, no sustituye una firma digital.
+1. Descarga el archivo que termina en `Setup.exe` desde Releases. Elige un motor. La instalación necesita internet y prepara Python 3.11, Qt y FFmpeg.
+2. Importa un video o una secuencia de PNG numerados del mismo tamaño. Cada importación agrega una animación a la izquierda.
+3. En **Recorte**, usa clic izquierdo para conservar y clic derecho para excluir con SAM 2. Pulsa **F5** para probar un cuadro y **Procesar video** para calcular el seguimiento. Con PNG transparentes usa **Original**.
+4. Guarda con **Ctrl+S**. El archivo `.ffproj` incluye cuadros, marcas, configuración y resultados procesados. Puede ocupar bastante más que el video. El audio, los modelos y la caché temporal del seguimiento quedan fuera.
+5. Abre **Exportar** con **Ctrl+E** y escribe un nombre nuevo. Cada salida tiene su propia carpeta.
 
-Al iniciar se busca una actualización en segundo plano. Instalar ahora descarga, comprueba el paquete y reinicia el programa. Guarda tus resultados antes de instalar. Recordar más tarde vuelve a avisar al próximo inicio. Saltar actualización oculta solo esa versión. Buscar actualizaciones permite recuperarla. Sin internet puedes seguir trabajando con los modelos ya descargados.
+## ¿Qué motor elijo?
+
+| Motor | Para qué sirve |
+| --- | --- |
+| Color | Quitar un fondo plano o negro rápidamente. Toma una muestra y ajusta el umbral. |
+| CPU + SAM 2 | Seleccionar objetos sin NVIDIA. Empieza con Tiny y clips cortos. |
+| NVIDIA + SAM 2 | Acelerar el seguimiento en una GPU compatible con CUDA. |
+
+El procesamiento es local. Se necesita conexión para instalar componentes, descargar un modelo por primera vez y buscar actualizaciones. La conservación de partículas depende del contraste con el fondo.
+
+## Un HUD para Bedrock
+
+En **Bedrock** configura el activador, la escala, la posición y la duración en ciclos. Cada animación debe tener un nombre y un activador distintos. El ancho de la cuadrícula puede ajustarse para evitar celdas vacías. Los FPS de salida cambian la velocidad de reproducción.
+
+- **Solo muerte** usa únicamente el clip seleccionado, lo llama `muerte` y conserva el activador del HUD de referencia.
+- **Animación seleccionada** conserva su activador personalizado.
+- **Todo el proyecto** combina las animaciones en un HUD y mantiene un atlas independiente para cada una.
+
+Abre el `.mcpack` y activa el paquete de recursos en tu mundo. Ejecuta el comando exacto de `comandos.txt` con los permisos necesarios. Si usas el prefijo original, conserva todos sus espacios. El HUD responde a títulos. Para dispararlo al morir, tu mapa debe enviar ese título. Otros paquetes que cambien el mismo HUD pueden interferir.
+
+El editor puede leer los paquetes generados por FrameForge 2.0. Para continuar editando con los originales y las marcas, abre el `.ffproj`.
+
+## Otros formatos
+
+PNG por fotograma, GIF con transparencia binaria, WebM VP9 con alfa, atlas paginados con JSON y texturas verticales con `.mcmeta` para Java. Todas las exportaciones son silenciosas.
+
+## Actualizaciones
+
+Al iniciar se consulta el canal oficial. Revisa las notas, instala, aplaza hasta el siguiente inicio o salta una versión. Puedes recuperarla desde **Actualizaciones**. Guarda el proyecto antes de instalar.
+
+## Créditos
+
+El HUD adapta el ejemplo de Darkbasement Studio (Elmamthim, Senyugamer y Viruz). FrameForge Studio es un proyecto independiente de JosueTwT, sin afiliación con Mojang ni Microsoft.

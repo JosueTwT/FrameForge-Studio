@@ -11,572 +11,842 @@ except OSError:
     stream=open(os.devnull,"w")
 if sys.stdout is None: sys.stdout=stream
 if sys.stderr is None: sys.stderr=stream
-import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, colorchooser
-from pathlib import Path
-import tempfile, threading, queue, traceback, time, shutil
-from PIL import Image, ImageTk, ImageDraw
-import engine
-import importlib.util, json
-import updater
+import json,threading,queue,traceback,shutil,importlib.util,re,time
+from PIL import Image
+import engine,studio,updater
+try:
+    from PySide6.QtCore import *
+    from PySide6.QtGui import *
+    from PySide6.QtWidgets import *
+except ImportError:
+    from PySide2.QtCore import *
+    from PySide2.QtGui import *
+    from PySide2.QtWidgets import *
+ROOT=Path(__file__).parent
+STYLE="""
+* {color:#e5e9f5;font-family:"Segoe UI","DejaVu Sans";font-size:13px;}
+QMainWindow,QDialog,QMessageBox,QInputDialog {background:#0e1017}
+QFrame#panel,QScrollArea,QScrollArea>QWidget>QWidget {background:#171a24;border-radius:12px;}
+QLabel {background:transparent}
+QScrollArea QPushButton,QScrollArea QComboBox,QScrollArea QLineEdit,QScrollArea QSpinBox,QScrollArea QDoubleSpinBox {min-height:18px;}
+QSpinBox::up-button,QDoubleSpinBox::up-button,QSpinBox::down-button,QDoubleSpinBox::down-button {width:18px;background:#394257;border-radius:3px;}
+QLabel#dim,QCheckBox {color:#a5adc4;font-size:12px}
+QLabel#cap {color:#939db8;font-size:11px;font-weight:700;letter-spacing:1.4px}
+QLabel#title {font-size:18px;font-weight:700}
+QLabel#mint {color:#62e8ce;font-size:12px;font-weight:600}
+QPushButton,QToolButton,QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit {background:#242938;border:1px solid #31374a;border-radius:7px; padding:7px 10px;}
+QPushButton:hover,QComboBox:hover,QLineEdit:focus,QSpinBox:focus {background:#30374a;border-color:#596783}
+QPushButton:disabled,QComboBox:disabled {color:#757f9a;background:#1c202c}
+QPushButton#primary {background:#60e8c3;color:#082a25;font-weight:bold;border-color:#60e8c3;padding:8px 15px}
+QPushButton#primary:hover {background:#9dffe2}
+QPushButton#plain {background:transparent;border:0;color:#b5bed2;padding:7px}
+QPushButton#plain:hover {background:#2c3244;color:white}
+QPushButton#plain:checked,QPushButton:checked {background:#253c40;color:#71f2cf;border-color:#39645f}
+QPushButton#purple {background:#7864e9;color:white;border-color:#8771f7;font-weight:bold}
+QPushButton#purple:hover {background:#917ffd}
+QListWidget,QTextEdit {background:#171a24;border:0;outline:none}
+QListWidget::item {padding:8px 5px;border-radius:7px;margin:3px 0}
+QListWidget::item:selected {background:#263d41;color:#78efcf}
+QListWidget::item:hover {background:#303849}
+QAbstractItemView {background:#242938;selection-background-color:#355153}
+QScrollBar:vertical {background:transparent;width:6px}
+QScrollBar::handle:vertical {background:#49516a;border-radius:3px;min-height:26px}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+QSlider::groove:horizontal {height:4px;background:#363c50;border-radius:2px}
+QSlider::sub-page:horizontal {background:#5adbb9}
+QSlider::handle:horizontal {width:12px;background:#76ffda;margin:-4px 0;border-radius:6px}
+QProgressBar {background:#252a3a;border:0;border-radius:3px;max-height:6px}
+QProgressBar::chunk {background:#64e7c4;border-radius:3px}
+QToolTip {background:#242938;color:white;border:1px solid #39405a}
+"""
+def layout(parent=None,row=False,pad=0,gap=8):
+    box=(QHBoxLayout if row else QVBoxLayout)(parent)
+    box.setContentsMargins(pad,pad,pad,pad)
+    box.setSpacing(gap)
+    return box
+def panel(box,width=0,row=False,pad=13):
+    frame=QFrame()
+    frame.setObjectName('panel')
+    if width:frame.setFixedWidth(width)
+    box.addWidget(frame)
+    return layout(frame,row,pad)
+def label(box,text,style='',wrap=False):
+    l=QLabel(text)
+    l.setTextFormat(Qt.PlainText)
+    l.setObjectName(style)
+    l.setWordWrap(wrap)
+    box.addWidget(l)
+    return l
+def row(box,gap=6):
+    r=layout(row=True,gap=gap)
+    box.addLayout(r)
+    return r
+def button(box,text,callback,style='',key=''):
+    b=QPushButton(text)
+    b.setObjectName(style)
+    b.setCursor(Qt.PointingHandCursor)
+    b.clicked.connect(lambda checked=False:callback())
+    b.setAutoDefault(False)
+    if key:b.setShortcut(QKeySequence(key))
+    box.addWidget(b)
+    return b
+def combo(box,labels):
+    c=QComboBox()
+    c.addItems(labels)
+    box.addWidget(c)
+    return c
+def pix(im):
+    im=im.convert('RGBA')
+    data=im.tobytes()
+    return QPixmap.fromImage(QImage(data,im.width,im.height,im.width*4,QImage.Format_RGBA8888).copy())
+def thumb(file,size):
+    with Image.open(file) as im:
+        im.thumbnail(size)
+        return pix(im)
+def show_dialog(d):
+    return d.exec() if hasattr(d,'exec') else d.exec_()
 
-BG="#0c111b"; PANEL="#151e2c"; FG="#edf2fb"; MUTED="#91a0b8"; ACCENT="#70e0c2"
+class Canvas(QWidget):
+    def __init__(self,window):
+        super().__init__()
+        self.win=window
+        self.setMinimumSize(260,135)
+        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        self.image=None
+        self.rectimg=QRect()
+        self.setCursor(Qt.CrossCursor)
+        self.tile=QPixmap(28,28)
+        self.tile.fill(QColor('#222633'))
+        p=QPainter(self.tile)
+        for k in [0,14]:p.fillRect(k,k,14,14,QColor('#2d3240'))
+        p.end()
+    def paintEvent(self,event):
+        p=QPainter(self)
+        p.fillRect(self.rect(),QColor('#0c0e15'))
+        w,h=self.width(),self.height()
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.image is None:
+            p.setPen(QColor('#252837'))
+            for x in range(w//2%22,w,22):
+                for y in range(h//2%22,h,22):p.drawPoint(x,y)
+            p.drawPixmap(w//2-39,h//2-82,78,78,self.win.windowIcon().pixmap(128,128))
+            p.setPen(QColor('#ebeffc'))
+            p.setFont(QFont('Segoe UI',16,QFont.Bold))
+            p.drawText(QRect(0,h//2+6,w,32),Qt.AlignCenter,'Tu lienzo está listo')
+            p.setFont(QFont('Segoe UI',10))
+            p.setPen(QColor('#a2aecb'))
+            p.drawText(QRect(0,h//2+42,w,26),Qt.AlignCenter,'Arrastra un video o una secuencia PNG')
+        else:
+            size=self.image.size().scaled(w-12,h-12,Qt.KeepAspectRatio)
+            r=QRect(QPoint(),size)
+            r.moveCenter(self.rect().center())
+            self.rectimg=r
+            p.fillRect(r,QBrush(self.tile))
+            p.setRenderHint(QPainter.SmoothPixmapTransform,True)
+            p.drawPixmap(r,self.image)
+            if self.win.view in (0,1) or self.win.pending:
+                for obj,x,y,pos in self.win.clip.data['marks'].get(self.win.clip.index,[]):
+                    at=QPointF(r.x()+x*r.width()/self.image.width(),r.y()+y*r.height()/self.image.height())
+                    p.setPen(QPen(QColor('#0b1017'),2))
+                    p.setBrush(QColor('#64ffd3' if pos else '#ff557d'))
+                    p.drawEllipse(at,7,7)
+                    p.drawText(QRectF(at.x()-8,at.y()-8,16,16),Qt.AlignCenter,str(obj))
+        p.end()
+    def mousePressEvent(self,e):
+        if self.image is None:
+            self.win.add()
+            return
+        r=self.rectimg
+        at=e.position().toPoint() if hasattr(e,'position') else e.pos()
+        if r.contains(at):
+            self.win.mark(int((at.x()-r.x())*self.image.width()/r.width()),int((at.y()-r.y())*self.image.height()/r.height()),int(e.button()!=Qt.RightButton))
 
-class App:
-    def __init__(self, root, startup=True):
-        self.root=root; root.title("FrameForge Studio • Video a transparencia"); root.geometry(f"{min(1280,root.winfo_screenwidth()-30)}x{min(860,root.winfo_screenheight()-90)}"); root.minsize(900,580)
-        root.configure(bg=BG)
-        icon_path=Path(__file__).resolve().parent/"FrameForge.ico"
-        if icon_path.exists():
-            try: root.iconbitmap(str(icon_path))
-            except Exception: pass
-        self.style=ttk.Style(root); self.style.theme_use("clam")
-        self.style.configure(".",background=PANEL,foreground=FG,fieldbackground="#252e40",bordercolor="#354052",font=("Segoe UI",10))
-        self.style.configure("TButton",padding=6); self.style.map("TButton",background=[("active","#35465d"),("disabled","#202735")])
-        self.style.configure("Accent.TButton",background="#167e70",foreground="white",padding=8)
-        self.style.configure("TProgressbar",background=ACCENT,troughcolor=BG)
-        self.style.configure("TCombobox",selectbackground="#252e40",selectforeground=FG)
+class Strip(QWidget):
+    def __init__(self,win):
+        super().__init__()
+        self.win=win
+        self.setFixedHeight(66)
+        self.setCursor(Qt.PointingHandCursor)
+        self.key=None
+    def paintEvent(self,event):
+        c=self.win.clip
+        if not c:return
+        w=self.width()
+        n=min(max(1,w//78),16,len(c.frames))
+        key=(c.path,n,bool(c.result))
+        if self.key!=key:
+            self.key=key
+            self.ids=[round(i*(len(c.frames)-1)/max(1,n-1)) for i in range(n)]
+            self.images=[thumb((c.result or c.frames)[i],(82,46)) for i in self.ids]
+        p=QPainter(self)
+        for i,(idx,pm) in enumerate(zip(self.ids,self.images)):
+            x=int(i*w/n)
+            r=QRect(x,13,int(w/n)-3,51)
+            p.fillRect(r,QColor('#0e111b'))
+            p.drawPixmap(r.center().x()-pm.width()//2,15+(46-pm.height())//2,pm)
+            p.setPen(QColor('#778099'))
+            p.setFont(QFont('Segoe UI',8))
+            p.drawText(x+3,10,str(idx+1))
+            if idx in c.data['marks']:p.fillRect(x,61,r.width(),3,QColor('#a290ff'))
+        x=round((w-4)*c.index/max(1,len(c.frames)-1))
+        p.fillRect(x,1,2,65,QColor('#68f4ce'))
+        p.fillRect(x-3,0,8,6,QColor('#68f4ce'))
+        p.end()
+    def mousePressEvent(self,e):
+        if self.win.clip:
+            x=e.position().x() if hasattr(e,'position') else e.x()
+            self.win.seek(round((len(self.win.clip.frames)-1)*x/max(1,self.width()-4)))
+    mouseMoveEvent=mousePressEvent
+
+class Editor(QMainWindow):
+    def __init__(self,startup=True):
+        super().__init__()
+        self.setWindowTitle('FrameForge Studio  •  '+updater.VERSION)
+        self.setWindowIcon(QIcon(str(ROOT/'FrameForge.ico')))
+        self.setAcceptDrops(True)
+        self.resize(1380,860)
+        self.work=tempfile.TemporaryDirectory(prefix='FrameForge_')
+        self.base=Path(self.work.name)
+        self.clips=[]
+        self.clip=None
+        self.path=None
+        self.modified=False
+        self.view=0
+        self.pending=False
+        self.busy=False
         self.checking=False
-        self.updating=False
-        self.style.configure("TButton",borderwidth=0,background="#263349",padding=(9,8))
-        self.style.configure("Accent.TButton",background=ACCENT,foreground="#092323",font=("Segoe UI",10,"bold"))
-        self.style.map("Accent.TButton",background=[("disabled","#273446"),("active","#a1f5db")],foreground=[("disabled",MUTED)])
-        self.style.configure("View.TButton",width=0,background=PANEL,foreground=MUTED,padding=(4,7))
-        self.style.map("View.TButton",background=[("selected","#164d48"),("active","#253448")],foreground=[("selected",ACCENT),("active",FG)])
-        self.style.map("TCombobox",fieldbackground=[("readonly","#243046")],foreground=[("readonly",FG)])
-        root.option_add("*TCombobox*Listbox.background","#243046")
-        root.option_add("*TCombobox*Listbox.foreground",FG)
-        root.option_add("*TCombobox*Listbox.selectBackground","#176659")
-        self.work=tempfile.TemporaryDirectory(prefix="FrameForge_"); self.base=Path(self.work.name)
-        self.frames=[]; self.result=[]; self.prompts={}; self.index=0; self.fps=30.; self.busy=False
-        self.mask_valid=False; self.use_color_picker=False; self.bgcolor=(0,0,0); self.playing=False; self.cancel=threading.Event(); self.q=queue.Queue()
-        self.preview=None; self.rev=0; self.render_rev=-1; self.display=None; self.image_box=None
-        self.fpsvar=tk.StringVar(value="Original"); self.widthvar=tk.StringVar(value="0"); self.mode=tk.StringVar(value="SAM 2" if importlib.util.find_spec("sam2") else "Color")
-        self.model=tk.StringVar(value=engine.LABELS["tiny"]); self.device=tk.StringVar(value="Automático"); self.obj=tk.IntVar(value=1)
+        self.picking=False
+        self.cancel=threading.Event()
+        self.queue=queue.Queue()
+        self.timer=QTimer(self)
+        self.timer.timeout.connect(self.advance)
+        self.pulse=QTimer(self)
+        self.pulse.timeout.connect(self.poll)
+        self.pulse.start(50)
+        self.profile='CPU'
+        try:self.profile=json.loads((ROOT/'install-profile.json').read_text('utf-8-sig'))['mode']
+        except Exception:pass
+        body=QWidget()
+        self.setCentralWidget(body)
+        outer=layout(body,pad=12,gap=10)
+        self.workspace=QWidget()
+        outer.addWidget(self.workspace,1)
+        shell=layout(self.workspace,gap=10)
+        head=row(shell,10)
+        brand=label(head,'')
+        brand.setPixmap(self.windowIcon().pixmap(37,37))
+        label(head,'FrameForge','title')
+        label(head,'STUDIO   /   2.0','mint')
+        head.addSpacing(15)
+        button(head,'Nuevo',self.new,'plain','Ctrl+N')
+        button(head,'Abrir',self.open_project,'plain','Ctrl+O')
+        button(head,'Guardar',self.save,'plain','Ctrl+S')
+        button(head,'Guardar como…',lambda:self.save(True),'plain','Ctrl+Shift+S')
+        head.addStretch()
+        self.updatebutton=button(head,'Actualizaciones',self.check,'plain')
+        button(head,'Exportar  ↗',self.export,'primary','Ctrl+E')
+        middle=row(shell,10)
+        shell.setStretch(1,1)
+        left=panel(middle,223)
+        label(left,'PROYECTO','cap')
+        self.project=label(left,'Sin guardar','title')
+        button(left,'＋   Importar video',self.add,'purple','Ctrl+I')
+        button(left,'Secuencia PNG',lambda:self.add(True))
+        button(left,'Abrir .mcpack',self.import_pack,'plain')
+        left.addSpacing(5)
+        self.total=label(left,'ANIMACIONES   /   0','cap')
+        self.items=QListWidget()
+        self.items.setIconSize(QSize(50,40))
+        self.items.currentRowChanged.connect(self.select)
+        left.addWidget(self.items,1)
+        button(left,'Quitar animación',self.remove,'plain')
+        button(left,'Motor  ·  '+self.profile,self.switch)
+        center=layout(gap=6)
+        middle.addLayout(center,1)
+        toolbar=panel(center,row=True,pad=5)
+        self.views=[]
+        for i,t in enumerate(['Original','Selección','Transparencia','Máscara']):
+            b=button(toolbar,t,lambda i=i:self.set_view(i),'plain')
+            b.setCheckable(True)
+            self.views.append(b)
+        self.views[0].setChecked(True)
+        self.canvas=Canvas(self)
+        center.addWidget(self.canvas,1)
+        self.note=label(center,'Importa un clip para comenzar.','mint')
+        self.note.setMinimumWidth(0)
+        self.note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        acts=row(center)
+        button(acts,'Vista previa   F5',self.preview,'','F5')
+        button(acts,'Procesar video',self.process,'primary','Ctrl+Return')
+        right=panel(middle,296,pad=10)
+        label(right,'INSPECTOR','cap')
+        self.tabrow=row(right,2)
+        self.tabs=[]
+        for i,t in enumerate(['Recorte','Bordes','Bedrock']):
+            b=button(self.tabrow,t,lambda i=i:self.tab(i),'plain')
+            b.setCheckable(True)
+            self.tabs.append(b)
+        self.scroll=QScrollArea()
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        right.addWidget(self.scroll,1)
+        self.page=0
+        self.tab(0)
+        foot=panel(shell,pad=10)
+        bar=row(foot)
+        self.clock=label(bar,'00:00.000','mint')
+        button(bar,'−1',lambda:self.seek(self.clip.index-1) if self.clip else None,'plain')
+        self.play=button(bar,'▶   Reproducir',self.toggle,'','Space')
+        button(bar,'+1',lambda:self.seek(self.clip.index+1) if self.clip else None,'plain')
+        self.slider=QSlider(Qt.Horizontal)
+        self.slider.valueChanged.connect(self.seek)
+        bar.addWidget(self.slider,1)
+        self.indexlabel=label(bar,'0 / 0','dim')
+        self.strip=Strip(self)
+        foot.addWidget(self.strip)
+        bottom=row(outer)
+        self.status=label(bottom,'Listo   ·   Ctrl+I para importar   /   Ctrl+S para guardar','dim')
+        self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        bottom.setStretch(0,1)
+        self.progress=QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedWidth(180)
+        bottom.addWidget(self.progress)
+        self.stop=button(bottom,'Cancelar',self.cancel.set,'plain')
+        self.stop.hide()
+        if startup:QTimer.singleShot(350,lambda:self.check(True))
+    def tab(self,i):
+        self.page=i
+        self.picking=False
+        for n,b in enumerate(self.tabs):b.setChecked(i==n)
+        area=QWidget()
+        box=layout(area,pad=4,gap=9)
+        box.setSizeConstraint(QLayout.SetMinimumSize)
+        self.scroll.setWidget(area)
+        c=self.clip
+        if not c:
+            label(box,['Elige una animación para configurar el recorte.','Ajusta el borde y conserva los destellos por color.','Cada animación puede tener su propia textura, posición y comando.'][i],'dim',True)
+            box.addStretch()
+            return
+        d=c.data
+        def change(key,value):
+            if self.clip is not c or value==d[key]:return
+            d[key]=value
+            self.dirty()
+            if key=='name':self.refresh()
+            if key=='fps':
+                self.pause()
+                self.draw()
+            if key in ['mode','device','model']:c.mask=False
+            if key in ['mode','color','model','device','grow','feather','particles','threshold','softness','radius']:
+                self.invalidate()
+            if key=='mode':QTimer.singleShot(0,lambda:self.tab(self.page))
+            if i==2 and hasattr(self,'bedinfo'):self.bed_info()
+        def field(key,text):
+            label(box,text,'dim')
+            ed=QLineEdit(d[key])
+            ed.setMaxLength(64)
+            ed.textEdited.connect(lambda v:change(key,v))
+            box.addWidget(ed)
+        def number(key,title,lo,hi,decimal=False):
+            r=row(box)
+            label(r,title,'dim')
+            r.addStretch()
+            spin=QDoubleSpinBox() if decimal else QSpinBox()
+            spin.setRange(lo,hi)
+            spin.setValue(d[key])
+            spin.setFixedWidth(68)
+            spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            spin.valueChanged.connect(lambda v:change(key,v))
+            button(r,'−',spin.stepDown,'plain').setFixedWidth(24)
+            r.addWidget(spin)
+            button(r,'+',spin.stepUp,'plain').setFixedWidth(24)
+        def options(key,title,values):
+            label(box,title,'dim')
+            w=combo(box,list(values.values()))
+            w.setCurrentIndex(list(values).index(d[key]))
+            w.currentIndexChanged.connect(lambda idx:change(key,list(values)[idx]))
+        if i==0:
+            field('name','Nombre de animación')
+            number('fps','FPS de salida',0.1,240,True)
+            options('mode','Método',{'SAM 2':'SAM 2  ·  Objeto','Color':'Color  ·  Fondo plano','Original':'Original  ·  Sin recorte'})
+            if d['mode']=='SAM 2':
+                options('model','Modelo',engine.LABELS)
+                options('device','Procesador',{'auto':'Automático','cpu':'CPU  ·  Sin CUDA','cuda':'NVIDIA  ·  CUDA'})
+                r=row(box)
+                label(r,'Objeto activo','dim')
+                self.obj=QSpinBox()
+                self.obj.setRange(1,32)
+                self.obj.setValue(getattr(c,'obj',1))
+                self.obj.valueChanged.connect(lambda v:setattr(c,'obj',v))
+                r.addWidget(self.obj)
+                label(box,'Clic izquierdo para conservar. Clic derecho para excluir. F5 prueba solo este cuadro.','dim',True)
+                button(box,'Deshacer marca',lambda:self.undo(False))
+                button(box,'Limpiar este cuadro',lambda:self.undo(True),'plain')
+            elif d['mode']=='Color':
+                label(box,'Haz clic sobre el fondo del original. Afina el resultado en Bordes.','dim',True)
+                button(box,'Tomar muestra',self.sample)
+            else:label(box,'Exporta directamente los fotogramas con su transparencia original.','dim',True)
+        elif i==1:
+            if d['mode']=='SAM 2':
+                options('particles','Recuperar destellos',{'No':'Desactivado','Cerca':'Cerca del objeto','Global':'Toda la escena'})
+                number('radius','Radio (px)',0,30)
+            button(box,'Fondo   ·   #%02X%02X%02X'%tuple(d['color']),self.choose_color)
+            button(box,'Cuentagotas',self.sample)
+            number('threshold','Umbral',0,255)
+            number('softness','Suavidad',0,255)
+            number('grow','Expandir (px)',-15,15)
+            number('feather','Difuminar',0,10,True)
+            label(box,'Si ya procesaste con SAM 2, puedes aplicar los cambios de borde sin repetir el seguimiento.','dim',True)
+            button(box,'Recomponer',lambda:self.process(True))
+        else:
+            field('token','Activador del título')
+            cb=QCheckBox('Prefijo del HUD original')
+            cb.setChecked(d['legacy'])
+            cb.toggled.connect(lambda state:change('legacy',state))
+            box.addWidget(cb)
+            button(box,'Copiar comando',self.copy_command)
+            number('edge','Lado mayor¹',0,4096)
+            number('columns','Columnas¹',1,128)
+            number('scale','Escala (%)',1,300)
+            number('offset_x','Posición X',-4096,4096)
+            number('offset_y','Posición Y',-4096,4096)
+            number('layer','Capa',0,500)
+            number('cycles','Ciclos visibles',1,100)
+            self.bedinfo=label(box,'','mint',True)
+            self.bed_info()
+            label(box,'¹ En píxeles. 0 conserva el tamaño. Se prioriza una cuadrícula sin huecos. Ajusta los FPS en Recorte.','dim',True)
+        box.addStretch()
+    def bed_info(self):
         try:
-            profile=json.loads((updater.ROOT/"install-profile.json").read_text(encoding="utf-8-sig"))["mode"]
-            if profile=="CPU": self.device.set("CPU (sin CUDA)")
-            if profile=="GPU": self.device.set("NVIDIA (CUDA)")
-            if profile=="Color": self.mode.set("Color")
-        except (OSError,ValueError,KeyError): pass
-        self.view=tk.StringVar(value="Original"); self.particles=tk.StringVar(value="No"); self.threshold=tk.IntVar(value=22); self.softness=tk.IntVar(value=24)
-        self.radius=tk.IntVar(value=10); self.grow=tk.IntVar(value=0); self.feather=tk.DoubleVar(value=0)
-        self.kind=tk.StringVar(value="PNG"); self.cols=tk.IntVar(value=8); self.limit=tk.IntVar(value=4096)
-        self.status=tk.StringVar(value="Importa un video para comenzar."); self.filename=tk.StringVar(value="Sin video")
-        self.frame_label=tk.StringVar(value="—"); self.prompt_label=tk.StringVar(value="0 marcas"); self.buttons=[]
-        header=tk.Frame(root,bg=BG); header.pack(fill="x",padx=22,pady=(16,12))
-        brand=tk.Frame(header,bg=BG); brand.pack(side="left")
-        mark=tk.Canvas(brand,width=38,height=38,bg=BG,highlightthickness=0); mark.pack(side="left",padx=(0,10))
-        mark.create_oval(2,2,36,36,fill="#173c3b",outline="#70e0c2",width=2)
-        mark.create_text(19,19,text="F",fill="#a9ffea",font=("Segoe UI",19,"bold"))
-        tk.Label(brand,text="FrameForge",font=("Segoe UI",23,"bold"),bg=BG,fg=FG).pack(side="left")
-        tk.Label(brand,text="  STUDIO",font=("Segoe UI",9,"bold"),bg=BG,fg=MUTED).pack(side="left",padx=(10,0),pady=(9,0))
-        self.update_button=ttk.Button(header,text="Buscar actualizaciones",command=self.check_updates)
-        self.update_button.pack(side="right",ipadx=8,ipady=4)
-        tk.Label(header,text="v"+updater.VERSION,font=("Segoe UI",9),bg=BG,fg=MUTED).pack(side="right",padx=12)
-        body=tk.Frame(root,bg=BG); body.pack(fill="both",expand=True,padx=16,pady=(0,8))
-        sidebar=tk.Frame(body,bg=PANEL,width=max(310,min(410,round(root.winfo_fpixels("1i")*3.28)))); sidebar.pack(side="left",fill="y",padx=(0,12)); sidebar.pack_propagate(False)
-        sc=tk.Canvas(sidebar,bg=PANEL,highlightthickness=0); scroll=ttk.Scrollbar(sidebar,orient="vertical",command=sc.yview)
-        scroll.pack(side="right",fill="y"); sc.pack(side="left",fill="both",expand=True); sc.configure(yscrollcommand=scroll.set)
-        controls=ttk.Frame(sc,padding=12); window=sc.create_window(0,0,window=controls,anchor="nw")
-        controls.bind("<Configure>",lambda e:sc.configure(scrollregion=sc.bbox("all"))); sc.bind("<Configure>",lambda e:sc.itemconfigure(window,width=e.width))
-        tabs=ttk.Notebook(controls); tabs.pack(fill="both",expand=True)
-        self.style.configure("TNotebook.Tab",padding=(5,8))
-        self.style.map("TNotebook.Tab",background=[("selected","#176659")],foreground=[("selected","white")])
-        self.style.map("TRadiobutton",background=[("selected","#176659")],foreground=[("selected","white")])
-        def section(s):
-            nonlocal controls
-            controls=ttk.Frame(tabs,padding=(8,14))
-            tabs.add(controls,text=s)
-
-        def combo(label,var,values):
-            ttk.Label(controls,text=label).pack(anchor="w")
-            c=ttk.Combobox(controls,textvariable=var,values=values,state="readonly"); c.pack(fill="x",pady=(2,7)); return c
-        def spin(label,var,lo,hi,inc=1):
-            row=ttk.Frame(controls); row.pack(fill="x",pady=3); ttk.Label(row,text=label).pack(side="left")
-            ttk.Spinbox(row,from_=lo,to=hi,increment=inc,textvariable=var,width=7).pack(side="right")
-        def btn(label,cmd,accent=False):
-            b=ttk.Button(controls,text=label,command=cmd,style="Accent.TButton" if accent else "TButton"); b.pack(fill="x",pady=3); self.buttons.append(b); return b
-        section("Video")
-        combo("Fotogramas por segundo",self.fpsvar,["Original","10","15","20","24","30","60"])
-        combo("Ancho máximo (0 = original)",self.widthvar,["0","256","512","720","1080","1920"])
-        btn("Abrir video…",self.open_video,True)
-        ttk.Label(controls,textvariable=self.filename,wraplength=265,foreground=MUTED).pack(anchor="w",pady=3)
-        ttk.Label(controls,text="Elige los FPS y el ancho antes de abrir el video. Usa 0 para conservar el ancho original.",wraplength=245,foreground=MUTED).pack(pady=10)
-        section("Objeto")
-        self.object_tab=controls; self.tabs=tabs
-        combo("Método",self.mode,["SAM 2","Color"])
-        model_combo=combo("Modelo SAM 2",self.model,list(engine.LABELS.values()))
-        device_combo=combo("Dispositivo",self.device,["Automático","NVIDIA (CUDA)","CPU (sin CUDA)"])
-        btn("Cambiar motor…",self.change_engine)
-        self.guide=tk.StringVar()
-        ttk.Label(controls,textvariable=self.guide,foreground=ACCENT,wraplength=245).pack(anchor="w",pady=8)
-        def guide(*args):
-            self.use_color_picker=False
-            for widget in (model_combo,device_combo):
-                widget.configure(state="readonly" if self.mode.get()=="SAM 2" else "disabled")
-            self.guide.set("Haz clic en el fondo para quitar ese color. Ajusta el umbral en Bordes." if self.mode.get()=="Color" else "Marca lo que quieres conservar y pulsa F5. CPU funciona sin NVIDIA.")
-        object_parent=controls
-        controls=ttk.Frame(object_parent)
-        sam_controls=controls
-        spin("ID de objeto",self.obj,1,32)
-        ttk.Label(controls,text="Clic izquierdo: conservar\nClic derecho: excluir\nCambia de ID para otro objeto.",foreground=MUTED).pack(anchor="w",pady=4)
-        ttk.Label(controls,textvariable=self.prompt_label).pack(anchor="w")
-        btn("Deshacer marca del fotograma",self.undo)
-        btn("Borrar todas las marcas",self.clear_prompts)
-        def show_method(*args):
-            guide()
-            if self.mode.get()=="Color":sam_controls.pack_forget()
-            else:sam_controls.pack(fill="x")
-        show_method()
-        self.mode.trace_add("write",show_method)
-        section("Bordes")
-        combo("Añadir partículas por color",self.particles,["No","Cerca","Global"])
-        btn("Elegir color de fondo…",self.pick_color)
-        btn("Tomar color del video",self.sample_color)
-        self.colorlabel=ttk.Label(controls,text="Fondo: #000000"); self.colorlabel.pack(anchor="w")
-        spin("Umbral de color",self.threshold,0,255)
-        spin("Suavidad de color",self.softness,0,255)
-        spin("Radio cercano (px)",self.radius,0,30)
-        spin("Expandir / erosionar (px)",self.grow,-15,15)
-        spin("Suavizado de borde",self.feather,0,10,.5)
-
-        btn("Recomponer sin repetir SAM 2",self.recompose)
-        section("Salida")
-        self.output_tab=controls
-        combo("Formato",self.kind,["PNG","GIF","WebM","Spritesheet","Minecraft"])
-        spin("Columnas del atlas",self.cols,1,32)
-        combo("Límite de textura (px)",self.limit,[2048,4096,8192,16384])
-        btn("Exportar…",self.export,True)
-        hints={"PNG":"Un PNG transparente por fotograma.","GIF":"Animación en bucle con transparencia binaria.","WebM":"Video VP9 con canal alfa, sin audio.","Spritesheet":"Atlas por páginas y posiciones en JSON.","Minecraft":"Textura vertical con .mcmeta. Se añade margen transparente hasta formar cuadros. Usa hasta 20 FPS para conservar el ritmo."}
-        hint=tk.StringVar(value=hints["PNG"])
-        self.kind.trace_add("write",lambda *_:hint.set(hints[self.kind.get()]))
-        ttk.Label(controls,textvariable=hint,foreground=MUTED,wraplength=235).pack(anchor="w",pady=10)
-        main=tk.Frame(body,bg=BG); main.pack(side="left",fill="both",expand=True)
-        toolbar=ttk.Frame(main,padding=8); toolbar.pack(fill="x")
-        self.views={}
-        for label in ("Original","Selección","Transparencia","Máscara"):
-            b=ttk.Button(toolbar,text=label,style="View.TButton",command=lambda v=label:self.choose_view(v))
-            b.pack(side="left",expand=True,fill="x",padx=2)
-            self.views[label]=b
-        actions=ttk.Frame(main,padding=7);actions.pack(fill="x")
-        for label,callback in [("Ver selección  ·  F5",self.preview_frame),("Procesar video",self.process),("Exportar…",self.open_output)]:
-            b=ttk.Button(actions,text=label,command=callback,style="Accent.TButton" if callback==self.preview_frame else "TButton")
-            b.pack(side="left",padx=3);self.buttons.append(b)
-        self.indicator=tk.StringVar(value="Sin recorte")
-        
-        root.bind("<F5>",lambda e:self.preview_frame())
-        tabs.bind("<<NotebookTabChanged>>",lambda e:sc.yview_moveto(0))
-        root.bind("<MouseWheel>",lambda e:sc.yview_scroll(-int(e.delta/120),"units") if e.x_root<sidebar.winfo_rootx()+sidebar.winfo_width() else None)
-        info=ttk.Frame(main,padding=(10,5))
-        info.pack(fill="x")
-        ttk.Label(info,textvariable=self.indicator,foreground=ACCENT).pack(side="left")
-        ttk.Label(info,textvariable=self.frame_label,foreground=MUTED).pack(side="right")
-        self.canvas=tk.Canvas(main,bg="#0b0f17",highlightthickness=0); self.canvas.pack(fill="both",expand=True)
-        self.canvas.bind("<Configure>",lambda e:self.draw()); self.canvas.bind("<Button-1>",lambda e:self.mark(e,1)); self.canvas.bind("<Button-3>",lambda e:self.mark(e,0))
-        self.strip=tk.Canvas(main,height=52,bg=BG,highlightthickness=0,cursor="hand2")
-        self.strip.pack(side="bottom",fill="x",pady=(4,0))
-        self.strip.bind("<Configure>",lambda e:self.filmstrip())
-        self.strip.bind("<Button-1>",self.seek_thumb)
-        self.thumb_key=None
-        timeline=ttk.Frame(main,padding=8); timeline.pack(fill="x",side="bottom")
-        self.playbtn=ttk.Button(timeline,text="Ver",width=5,command=self.toggle_play); self.playbtn.pack(side="left")
-        ttk.Button(timeline,text="-1",width=3,command=lambda:self.go(self.index-1)).pack(side="left")
-        ttk.Button(timeline,text="+1",width=3,command=lambda:self.go(self.index+1)).pack(side="left")
-        self.slider=ttk.Scale(timeline,from_=0,to=1,command=self.scrub); self.slider.pack(side="left",fill="x",expand=True,padx=8)
-        footer=ttk.Frame(root,padding=8); footer.pack(fill="x",padx=16,pady=(0,10))
-        ttk.Label(footer,textvariable=self.status,wraplength=680).pack(side="left",fill="x",expand=True)
-        self.progress=ttk.Progressbar(footer,length=155,maximum=100); self.progress.pack(side="left",padx=10)
-        self.cancelbtn=ttk.Button(footer,text="Cancelar",command=self.cancel.set,state="disabled"); self.cancelbtn.pack(side="right")
-        for var in (self.mode,self.device,self.model,self.grow,self.feather,self.threshold,self.softness,self.radius,self.particles):
-            var.trace_add("write",lambda *a:self.dirty())
-        for var in (self.device,self.model):
-            var.trace_add("write",lambda *a:setattr(self,"mask_valid",False))
-        root.protocol("WM_DELETE_WINDOW",self.close); self.poll_id=root.after(80,self.poll); self.draw()
-        if startup: root.after(400,lambda:self.check_updates(True))
-
-    def filmstrip(self):
-        if not self.frames:return
-        c=self.strip
-        w=max(1,c.winfo_width())
-        count=min(12,len(self.frames),max(1,w//80))
-        key=(self.frames[0],w,count)
-        step=w/count
-        if key!=self.thumb_key:
-            c.delete("all")
-            self.thumbs=[]
-            self.indices=[round(i*(len(self.frames)-1)/max(1,count-1)) for i in range(count)]
-            for i,idx in enumerate(self.indices):
-                with Image.open(self.frames[idx]) as im:
-                    im.thumbnail((max(1,int(step)-6),46))
-                    photo=ImageTk.PhotoImage(im)
-                self.thumbs.append(photo)
-                c.create_image(step*(i+.5),26,image=photo)
-            self.thumb_key=key
-        c.delete("position")
-        x=min(range(count),key=lambda i:abs(self.indices[i]-self.index))*step
-        c.create_rectangle(x+2,1,x+step-2,50,outline=ACCENT,width=2,tags="position")
-
-    def seek_thumb(self,e):
-        if self.frames and not self.busy:
-            self.go(self.indices[min(len(self.indices)-1,int(e.x*len(self.indices)/max(1,self.strip.winfo_width())))])
-
-    def choose_view(self,name):
-        self.view.set(name)
-        self.draw()
-        if name=="Original" or not self.frames or self.busy:return
-        if self.result and self.render_rev==self.rev:return
-        if self.preview and self.preview[0]==self.index:return
-        if self.mode.get()=="SAM 2" and not self.prompts.get(self.index):
-            self.status.set("Marca el objeto con clic izquierdo y pulsa F5 para ver el recorte.")
-            return
-        self.preview_frame()
-
-    def parameters(self):
-        device={"NVIDIA (CUDA)":"cuda","CPU (sin CUDA)":"cpu"}.get(self.device.get(),"auto")
-        return engine.model_id(self.model.get()),device
-
+            w,h,x,y=studio.grid(self.clip,4096)
+            self.bedinfo.setText(f'Con límite 4096   ·   {x} × {y} cuadros\n{w*x} × {h*y} px   ·   {self.clip.data["cycles"]*len(self.clip.frames)/self.clip.data["fps"]:.2f} s')
+        except ValueError as exc:self.bedinfo.setText(str(exc))
+    def copy_command(self):
+        try:QApplication.clipboard().setText(studio.command(self.clip.data))
+        except ValueError as e:return self.error(e)
+        self.status.setText('Comando copiado con el espaciado exacto.')
     def dirty(self):
-        self.rev+=1;self.preview=None
-        if self.frames:
-            self.draw()
-            self.status.set("Cambios pendientes · F5 para revisar este fotograma.")
-    def preview_frame(self):
-        if self.busy or getattr(self,"updating",False):return
-        if not self.frames:
-            self.status.set("Abre un video primero.");return
-        if self.result and self.render_rev==self.rev:
-            if self.view.get()=="Original":self.view.set("Selección")
-            self.draw()
-            self.status.set("Estás revisando el resultado completo.")
-            return
-        try: opts=self.settings()
-        except Exception as exc:messagebox.showerror("Ajustes",str(exc));return
-        idx=self.index;rev=self.rev;frame=self.frames[idx]
-        marks=list(self.prompts.get(idx,[]))
-        if opts["mode"]=="SAM 2" and (not marks or {m[0] for m in marks}!={m[0] for m in marks if m[3]}):
-            self.draw()
-            messagebox.showinfo("Selección","En este fotograma, haz clic izquierdo dentro de cada objeto marcado. El clic derecho excluye fondo.");return
-        model,device=self.parameters()
-        if self.view.get()=="Original": self.view.set("Selección")
-        self.draw()
-        self.status.set("Calculando la selección de un fotograma…")
+        self.modified=True
+        self.project.setText((self.path.stem[:17] if self.path else 'Sin guardar')+'  •')
+    def refresh(self):
+        self.items.blockSignals(True)
+        self.items.clear()
+        for c in self.clips:
+            if not hasattr(c,'icon'):c.icon=QIcon(thumb(c.frames[len(c.frames)//2],(60,50)))
+            entry=QListWidgetItem(c.icon,c.data['name']+'\n'+str(len(c.frames))+' cuadros')
+            entry.setToolTip(c.data['name'])
+            self.items.addItem(entry)
+        self.items.setCurrentRow(self.clips.index(self.clip) if self.clip else -1)
+        self.items.blockSignals(False)
+        self.total.setText('ANIMACIONES   /   '+str(len(self.clips)))
+    def select(self,index):
+        self.pause()
+        self.picking=False
+        self.clip=self.clips[index] if 0<=index<len(self.clips) else None
+        self.refresh()
+        self.tab(self.page)
+        self.slider.blockSignals(True)
+        self.slider.setRange(0,len(self.clip.frames)-1 if self.clip else 0)
+        self.slider.setValue(self.clip.index if self.clip else 0)
+        self.slider.blockSignals(False)
+        self.set_view(2 if self.clip and self.clip.result else 0)
+    def remove(self):
+        if self.clip and self.ask('¿Quitar esta animación del proyecto?'):
+            c=self.clip
+            self.clips.remove(c)
+            self.select(0)
+            shutil.rmtree(c.path,ignore_errors=True)
+            self.dirty()
+    def ask(self,msg):return QMessageBox.question(self,'FrameForge Studio',msg,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes
+    def error(self,e):
+        self.status.setText('Revisa los ajustes y vuelve a intentarlo.')
+        QMessageBox.warning(self,'FrameForge Studio',str(e)[:900])
+    def discard(self):return not self.modified or self.ask('Hay cambios sin guardar. ¿Continuar y descartarlos?')
+    def new(self):
+        if self.discard():self.replace([],None)
+    def replace(self,clips,path):
+        for c in self.clips:shutil.rmtree(c.path,ignore_errors=True)
+        self.clips=clips
+        self.path=path
+        self.modified=False
+        self.project.setText(path.stem[:17] if path else 'Sin guardar')
+        self.select(0)
+    def import_pack(self):
+        file=QFileDialog.getOpenFileName(self,'Importar HUD de FrameForge','','Resource pack (*.mcpack)')[0]
+        if not file:return
+        def done(clips):
+            start=len(self.clips)
+            self.clips.extend(clips)
+            self.select(start)
+            self.tab(2)
+            self.dirty()
+        self.job(lambda:studio.import_pack(file,self.base,self.cancel,self.report),done)
+    def open_project(self):
+        file=QFileDialog.getOpenFileName(self,'Abrir proyecto','','FrameForge (*.ffproj)')[0]
+        if file and self.discard():self.job(lambda:studio.load(file,self.base,self.cancel,self.report),lambda result:self.replace(result,Path(file)))
+    def save(self,as_new=False):
+        if not self.clips:return self.error('Importa una animación primero.')
+        path=self.path
+        if as_new or not path:
+            file=QFileDialog.getSaveFileName(self,'Guardar proyecto','Proyecto.ffproj','FrameForge (*.ffproj)')[0]
+            if not file:return
+            path=Path(file)
+            if path.suffix.lower()!='.ffproj':path=Path(file+'.ffproj')
+        def done(_):
+            self.path=path
+            self.modified=False
+            self.project.setText(path.stem[:17])
+            self.status.setText('Guardado en '+str(path))
+        try:
+            for c in self.clips:studio.slug(c.data['name'])
+        except ValueError as e:return self.error(e)
+        self.job(lambda:studio.save(path,self.clips,self.cancel,self.report),done)
+    def dragEnterEvent(self,e):
+        if not self.busy and e.mimeData().hasUrls():e.acceptProposedAction()
+    def dropEvent(self,e):
+        files=[u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if files and not self.busy:self.add(files[0].lower().endswith('.png'),files)
+    def add(self,png=False,files=None):
+        if self.busy:return
+        if not files:
+            files=QFileDialog.getOpenFileNames(self,'Secuencia PNG' if png else 'Importar video','','PNG (*.png)' if png else 'Videos (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.gif)')[0]
+        if not files:return
+        if not png and len(files)>1:return self.error('Importa un video a la vez. Para una secuencia selecciona solo PNG.')
+        if png:files=sorted(files,key=lambda s:[int(a) if a.isdigit() else a.lower() for a in re.split(r'(\d+)',s)])
+        dialog=QDialog(self)
+        dialog.setWindowTitle('Nueva animación')
+        dialog.setMinimumWidth(375)
+        box=layout(dialog,pad=20)
+        label(box,'Importar animación','title')
+        label(box,Path(files[0]).name[:45],'dim')
+        label(box,'Nombre')
+        name=QLineEdit('muerte' if not self.clips else 'animacion_'+str(len(self.clips)+1))
+        box.addWidget(name)
+        label(box,'Fotogramas por segundo')
+        fps=combo(box,([] if png else ['Original'])+['20','10','15','24','30','60'])
+        label(box,'Ancho máximo')
+        width=combo(box,['Original','256','512','720','1080','1920'])
+        label(box,'Las secuencias PNG se ordenan por número. Para clips largos, reduce el ancho y los FPS.','dim',True)
+        button(box,'Importar',dialog.accept,'primary')
+        if not show_dialog(dialog):return
+        try:key=studio.slug(name.text())
+        except Exception as e:return self.error(e)
+        rate=fps.currentText()
+        size=0 if width.currentIndex()==0 else int(width.currentText())
         def work():
-            return engine.preview_frame(frame,marks,opts,model,device,self.cancel,self.report)
-        def done(image):
-            if rev!=self.rev:
-                self.status.set("Cambiaste los ajustes. Pulsa F5 de nuevo.");return
-            self.preview=(idx,image);self.use_color_picker=False
-            if self.index!=idx:
-                self.status.set(f"Prueba lista en el fotograma {idx+1}.")
-                return
-            self.draw()
-            self.status.set("Prueba lista. Alterna las vistas para revisar los bordes." if image.getchannel("A").getbbox() else "Selección vacía. Revisa las marcas o el umbral.")
+            path=Path(tempfile.mkdtemp(dir=self.base))
+            src=path/'src'
+            f=engine.probe(files[0]) if rate=='Original' else float(rate)
+            if png:
+                src.mkdir()
+                frames=[]
+                for j,file in enumerate(files):
+                    engine.check(self.cancel)
+                    with Image.open(file) as im:
+                        if j==0:dims=im.size
+                        if dims!=im.size:raise ValueError('Todos los PNG deben tener las mismas dimensiones.')
+                        image=im.convert('RGBA')
+                        if 0<size<im.width:image=image.resize((size,max(1,round(size*im.height/im.width))),Image.Resampling.LANCZOS)
+                        frames.append(src/f'{j:06}.png')
+                        image.save(frames[-1])
+                    self.report((j+1)*100/len(files),'Importando secuencia')
+            else:frames=engine.extract(files[0],src,f,size,self.cancel,self.report)
+            mode='Original' if png else 'Color' if self.profile=='Color' or not importlib.util.find_spec('sam2') else 'SAM 2'
+            d=studio.fresh(key,f,mode)
+            d['device']={'CPU':'cpu','GPU':'cuda'}.get(self.profile,'auto')
+            return studio.Clip(path,d,frames)
+        def done(c):
+            self.clips.append(c)
+            self.page=0
+            self.select(len(self.clips)-1)
+            self.dirty()
         self.job(work,done)
-    def change_engine(self):
-        if self.busy or getattr(self,"updating",False): return
-        if messagebox.askyesno("Motores de procesamiento","Se cerrará FrameForge para cambiar sus dependencias. Exporta primero cualquier trabajo que quieras guardar. ¿Continuar?"):
-            try:
-                updater.launch(updater.ROOT,change=True)
-                self.close()
-            except OSError as exc: messagebox.showerror("Configuración",str(exc))
-    def check_updates(self, automatic=False):
-        if self.checking or self.updating:return
-        self.checking=True
-        self.update_button.configure(state="disabled",text="Comprobando…")
+    def pause(self):
+        self.timer.stop()
+        self.play.setText('▶   Reproducir')
+    def toggle(self):
+        if not self.clip:return
+        if self.timer.isActive():self.pause()
+        else:
+            self.play.setText('Ⅱ   Pausar')
+            self.timer.start(max(1,round(1000/self.clip.data['fps'])))
+    def advance(self):self.seek((self.clip.index+1)%len(self.clip.frames))
+    def seek(self,pos):
+        if not self.clip:return
+        self.clip.index=min(len(self.clip.frames)-1,max(0,pos))
+        self.slider.blockSignals(True)
+        self.slider.setValue(self.clip.index)
+        self.slider.blockSignals(False)
+        self.draw()
+    def set_view(self,i):
+        self.view=i
+        for j,b in enumerate(self.views):b.setChecked(i==j)
+        self.draw()
+        c=self.clip
+        if c and self.pending and (c.data['mode']=='Color' or c.data['marks'].get(c.index)):self.preview()
+    def draw(self):
+        c=self.clip
+        self.strip.update()
+        if not c:
+            self.canvas.image=None
+            self.canvas.update()
+            self.note.setText('Importa un clip para comenzar.')
+            self.clock.setText('00:00.000')
+            self.indexlabel.setText('0 / 0')
+            return
+        idx=c.index
+        sec=idx/c.data['fps']
+        self.clock.setText(f'{int(sec//60):02}:{sec%60:06.3f}')
+        self.indexlabel.setText(f'{idx+1} / {len(c.frames)}   ·   {c.data["fps"]:g} FPS')
+        with Image.open(c.frames[idx]) as file:orig=file.convert('RGBA')
+        ready=c.data['mode']=='Original' or bool(c.result)
+        sample=c.preview is not None and c.preview[0]==idx
+        self.pending=self.view!=0 and not (ready or sample)
+        im=orig
+        if self.view and not self.pending:
+            if c.result:
+                with Image.open(c.result[idx]) as file:im=file.convert('RGBA')
+            elif sample:im=c.preview[1]
+            if self.view==1:im=Image.composite(Image.blend(orig,Image.new('RGBA',im.size,'#04ffb3'),.48),orig,im.getchannel('A'))
+            if self.view==3:im=im.getchannel('A').convert('RGBA')
+        msg='Mostrando original · Marca el objeto y pulsa F5' if self.pending else 'Listo para exportar' if ready else 'Prueba de un cuadro' if sample else 'Clic en el fondo' if c.data['mode']=='Color' else 'Clic para incluir  ·  Derecho para excluir'
+        self.note.setText(f'  {im.width} × {im.height}   /   {msg}')
+        self.canvas.image=pix(im)
+        self.canvas.update()
+    def invalidate(self):
+        if self.clip.result:
+            folder=self.clip.result[0].parent
+            if folder.parent==self.clip.path and folder!=self.clip.frames[0].parent:shutil.rmtree(folder,ignore_errors=True)
+        self.clip.result=[]
+        self.clip.preview=None
+        self.dirty()
+        self.draw()
+    def sample(self):
+        self.pause()
+        self.picking=True
+        self.set_view(0)
+        self.note.setText('Selecciona un píxel del fondo.')
+    def choose_color(self):
+        color=QColorDialog.getColor(QColor(*self.clip.data['color']),self)
+        if color.isValid():
+            self.clip.data['color']=list(color.getRgb()[:3])
+            self.invalidate()
+            self.tab(1)
+    def mark(self,x,y,pos):
+        self.pause()
+        c=self.clip
+        if self.picking or c.data['mode']=='Color':
+            with Image.open(c.frames[c.index]) as im:c.data['color']=list(im.convert('RGB').getpixel((x,y)))
+            self.picking=False
+            self.invalidate()
+            self.tab(self.page)
+            if c.data['mode']=='Color':self.set_view(2)
+        elif c.data['mode']=='SAM 2':
+            c.data['marks'].setdefault(c.index,[]).append([getattr(c,'obj',1),x,y,pos])
+            c.mask=False
+            self.invalidate()
+    def undo(self,allmarks):
+        c=self.clip
+        points=c.data['marks'].get(c.index)
+        if points:
+            points.pop()
+            if allmarks or not points:c.data['marks'].pop(c.index)
+            c.mask=False
+            self.invalidate()
+    def preview(self):
+        c=self.clip
+        if not c:return self.add()
+        d=c.data
+        if c.result or d['mode']=='Original':return self.set_view(self.view or 2)
+        marks=d['marks'].get(c.index,[])
+        if d['mode']=='SAM 2' and not any(p[3] for p in marks):return self.error('Marca primero el objeto en este cuadro con clic izquierdo.')
+        def done(im):
+            c.preview=(c.index,im)
+            self.set_view(self.view or 1)
+            if not im.getchannel('A').getbbox():self.note.setText('Selección vacía. Revisa los puntos o el umbral.')
+        self.job(lambda:engine.preview_frame(c.frames[c.index],marks,d,d['model'],d['device'],self.cancel,self.report),done)
+    def process(self,reuse=False):
+        c=self.clip
+        if not c:return self.add()
+        d=c.data
+        if d['mode']=='Original':return self.set_view(2)
+        if d['mode']=='SAM 2':
+            marks=[p for ps in d['marks'].values() for p in ps]
+            if not marks or {p[0] for p in marks}!={p[0] for p in marks if p[3]}:return self.error('Pon al menos una marca positiva por objeto.')
+            if reuse and not c.mask:return self.error('Primero procesa el seguimiento en esta sesión.')
+        def work():
+            masks=c.path/'masks'
+            if d['mode']=='SAM 2' and not reuse:
+                c.mask=False
+                engine.sam_masks(c.frames,d['marks'],masks,d['model'],d['device'],self.cancel,self.report)
+                c.mask=True
+            dest=Path(tempfile.mkdtemp(dir=c.path))
+            engine.render(c.frames,masks,dest,d,self.cancel,self.report)
+            return sorted(dest.glob('*.png'))
+        def done(files):
+            if c.result and c.result[0].parent!=files[0].parent:shutil.rmtree(c.result[0].parent,ignore_errors=True)
+            c.result=files
+            c.preview=None
+            self.strip.key=None
+            self.set_view(2)
+            self.dirty()
+        self.job(work,done)
+    def export(self):
+        if not self.clip:return self.error('Importa una animación primero.')
+        self.pause()
+        dlg=QDialog(self)
+        dlg.setWindowTitle('Exportar')
+        dlg.setMinimumWidth(440)
+        box=layout(dlg,pad=20,gap=10)
+        label(box,'Exportar animación','title')
+        label(box,'Nombre de salida','dim')
+        name=QLineEdit(self.clip.data['name'])
+        box.addWidget(name)
+        label(box,'Formato','dim')
+        formats=['Bedrock','PNG','GIF','WebM','Spritesheet','Minecraft']
+        fmt=combo(box,['Minecraft Bedrock  ·  HUD + .mcpack','PNG  ·  Secuencia','GIF  ·  Animación','WebM  ·  VP9 alfa','Spritesheet  ·  PNG + JSON','Minecraft Java  ·  PNG + .mcmeta'])
+        scope=combo(box,['Solo muerte  ·  muerte.png','Animación seleccionada','Todo el proyecto'])
+        if self.clip.data['name']!='muerte':scope.setCurrentIndex(1)
+        label(box,'Límite de textura por lado (px)','dim')
+        limit=combo(box,['2048','4096','8192','16384'])
+        limit.setCurrentIndex(1)
+        hint=label(box,'','dim',True)
+        def info(*_):
+            i=fmt.currentIndex()
+            scope.setEnabled(i==0)
+            limit.setEnabled(i in (0,4,5))
+            hint.setText(['El nombre de salida identifica el paquete. Cada animación conserva su propia textura y comando. Solo muerte usa el clip activo con el activador original.','Un PNG por cuadro, numerado en orden.','GIF utiliza transparencia binaria.','Video sin audio con transparencia.','Configura las columnas en Bedrock. El atlas se divide en páginas si hace falta.','Tira vertical cuadrada. Minecraft admite hasta 20 cuadros por segundo.'][i])
+        fmt.currentIndexChanged.connect(info)
+        info()
+        button(box,'Elegir carpeta y exportar…',dlg.accept,'primary')
+        if not show_dialog(dlg):return
+        kind=formats[fmt.currentIndex()]
+        clips=[self.clip]
+        if kind=='Bedrock':
+            if scope.currentIndex()==0:
+                c=self.clip
+                clips=[studio.Clip(c.path,dict(c.data,name='muerte',token='muerte',legacy=True),c.frames,c.result)]
+            elif scope.currentIndex()==2:clips=list(self.clips)
+        try:
+            for c in clips:c.output
+        except ValueError as e:return self.error(e)
+        if kind=='Minecraft' and self.clip.data['fps']>20 and not self.ask('Se reproducirá más lento a 20 FPS. ¿Continuar?'):return
+        parent=QFileDialog.getExistingDirectory(self,'Destino')
+        if not parent:return
+        text=name.text()
+        cap=int(limit.currentText())
+        def done(path):
+            self.status.setText('Exportado en '+str(path))
+            if self.ask('Exportación terminada. ¿Abrir la carpeta?'):QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        self.job(lambda:studio.export(clips,parent,text,kind,cap,self.cancel,self.report),done)
+    def report(self,n,msg):self.queue.put(('progress',n,msg))
+    def job(self,fn,done,canstop=True):
+        if self.busy:return
+        self.pause()
+        self.busy=True
+        self.cancel.clear()
+        self.workspace.setEnabled(False)
+        self.status.setText('Preparando…')
+        self.progress.setValue(0)
+        self.stop.setVisible(canstop)
         def worker():
-            try:
-                info=updater.check()
-                self.q.put(("update",info,automatic))
-            except Exception as exc:
-                self.q.put(("network",str(exc),automatic))
-        threading.Thread(target=worker,daemon=True).start()
-
-    def _reset_check(self):
-        self.checking=False
-        self.update_button.configure(state="normal",text="Buscar actualizaciones")
-
-    def _update_result(self,info,automatic):
-        if not updater.should_notify(info,automatic):
-            self._reset_check()
-            if not automatic:
-                messagebox.showinfo("FrameForge Studio",f"Ya tienes la versión {info['current']}.")
-            return
-        if self.busy or self.root.grab_current() is not None or self.playing:
-            self.root.after(600,lambda:self._update_result(info,automatic))
-            return
-        self._reset_check()
-        dialog=tk.Toplevel(self.root)
-        dialog.title("Actualización disponible")
-        dialog.configure(bg=PANEL)
-        dialog.transient(self.root)
-        dialog.resizable(False,False)
-        box=ttk.Frame(dialog,padding=24)
-        box.pack(fill="both",expand=True)
-        def line(text,size=10,color=FG):
-            ttk.Label(box,text=text,font=("Segoe UI",size,"bold" if size>11 else "normal"),
-                      foreground=color,wraplength=470,justify="left").pack(anchor="w",pady=5)
-        line("FRAMEFORGE STUDIO   /   ACTUALIZACIONES",9,ACCENT)
-        line("Versión "+info["latest"]+" disponible",18)
-        line(info["notes"][:500])
-        line("Versión instalada "+updater.VERSION+" · El programa se reiniciará al instalar.",10,MUTED)
-        line("Puedes posponer el aviso hasta el próximo inicio o saltar solo esta versión.",10,MUTED)
-        def choose(action):
-            if action=="install" and self.frames and not messagebox.askokcancel(
-                "Trabajo en curso","Se perderán los cambios sin exportar. ¿Cerrar el proyecto e instalar?",parent=dialog):return
-            if action!="install":
-                try: updater.save_skip(info["latest"] if action=="skip" else "")
-                except OSError as exc:
-                    messagebox.showerror("Preferencias",str(exc),parent=dialog)
-                    return
-            dialog.destroy()
-            if action=="install":
-                self.status.set("Descargando y verificando la actualización…")
-                self.job(lambda:updater.prepare(info),self._update_ready)
-                self.updating=True
-                self.update_button.configure(state="disabled",text="Descargando…")
-                self.cancelbtn.configure(state="disabled")
-        for label,action in [("Instalar ahora","install"),("Recordar más tarde","later"),("Saltar actualización","skip")]:
-            ttk.Button(box,text=label,style="Accent.TButton" if action=="install" else "TButton",
-                       command=lambda a=action:choose(a)).pack(fill="x",pady=4)
-        dialog.bind("<Escape>",lambda e:dialog.destroy())
-        dialog.update_idletasks()
-        x=self.root.winfo_rootx()+(self.root.winfo_width()-dialog.winfo_width())//2
-        y=self.root.winfo_rooty()+(self.root.winfo_height()-dialog.winfo_height())//2
-        dialog.geometry(f"+{max(0,x)}+{max(0,y)}")
-        dialog.grab_set()
-
-    def _update_ready(self,source):
-        try: updater.launch(source)
-        except OSError as exc:
-            self.status.set("No se pudo iniciar el instalador.")
-            messagebox.showerror("Actualización",str(exc))
-            return
-        self.close()
-    def close(self):
-        if getattr(self,"updating",False):
-            messagebox.showinfo("Actualización","Espera a que termine la descarga."); return
-        if self.busy:
-            self.cancel.set(); messagebox.showinfo("Proceso activo","Se solicitó cancelar. Cierra cuando termine."); return
-        self.closed=True
-        if hasattr(self,"poll_id"):self.root.after_cancel(self.poll_id)
-        self.work.cleanup()
-        self.root.destroy()
-    def report(self,n,msg): self.q.put(("progress",n,msg))
-    def job(self,fn,done):
-        if self.busy or getattr(self,"updating",False):return
-        self.playing=False; self.playbtn.configure(text="Ver"); self.busy=True; self.cancel.clear()
-        for b in self.buttons:b.configure(state="disabled")
-        self.cancelbtn.configure(state="normal"); self.progress["value"]=0
-        def worker():
-            try: self.q.put(("done",done,fn()))
-            except engine.Cancelled as e:self.q.put(("error",str(e),False))
+            try:self.queue.put(('done',done,fn()))
             except Exception as e:
-                traceback.print_exc(file=stream);stream.flush();self.q.put(("error",str(e)+"\n\nRegistro: "+str(LOG),True))
+                traceback.print_exc(file=stream)
+                self.queue.put(('error',None,e))
         threading.Thread(target=worker,daemon=True).start()
     def poll(self):
-        try:
-            while True:
-                event=self.q.get_nowait()
-                if event[0]=="progress": self.progress["value"]=max(0,min(100,event[1])); self.status.set(event[2]); continue
-                if event[0]=="update":
-                    self._update_result(event[1],event[2])
-                    continue
-                if event[0]=="network":
-                    self._reset_check()
-                    if event[2]:
-                        self.update_button.configure(text="Reintentar búsqueda")
-                        print(event[1],file=stream)
-                    else: messagebox.showerror("No se pudo comprobar la versión",event[1])
-                    continue
-                if self.updating:
-                    self.updating=False
-                    self._reset_check()
+        for _ in range(100):
+            try:event,a,b=self.queue.get_nowait()
+            except queue.Empty:return
+            if event=='progress':
+                self.status.setText(b)
+                self.progress.setValue(int(a))
+            elif event=='check':
+                if self.busy or QApplication.activeModalWidget() or self.timer.isActive():
+                    QTimer.singleShot(650,lambda a=a,b=b:self.queue.put(('check',a,b)))
+                else:self.checked(a,b)
+            else:
+                self.workspace.setEnabled(True)
+                self.stop.hide()
                 self.busy=False
-                for b in self.buttons:b.configure(state="normal")
-                self.cancelbtn.configure(state="disabled")
-                if event[0]=="done": event[1](event[2])
-                else:
-                    self.status.set(event[1].splitlines()[0][:110] if event[1] else "Error al procesar.")
-                    if event[2]: messagebox.showerror("Error",event[1])
-        except queue.Empty: pass
-        if not getattr(self,"closed",False):self.poll_id=self.root.after(80,self.poll)
-    def open_video(self):
-        path=filedialog.askopenfilename(filetypes=[("Videos","*.mp4 *.mov *.mkv *.webm *.avi *.m4v"),("Todos","*.*")])
-        if not path:return
-        requested=self.fpsvar.get(); width=int(self.widthvar.get())
-        target=Path(tempfile.mkdtemp(prefix="clip_",dir=self.base))
-        def fn():
-            fps=engine.probe(path) if requested=="Original" else float(requested)
-            frames=engine.extract(path,target/"frames",fps,width,self.cancel,self.report)
-            return target,frames,fps
-        def done(data):
-            if hasattr(self,"clip"):shutil.rmtree(self.clip,ignore_errors=True)
-            self.tabs.select(self.object_tab); self.preview=None;self.use_color_picker=False;self.rev+=1;self.clip,self.frames,self.fps=data; self.result=[]; self.prompts={}; self.mask_valid=False
-            self.filename.set(Path(path).name); self.slider.configure(to=max(0,len(self.frames)-1)); self.view.set("Original")
-            self.go(0); self.count(); self.status.set(f"{len(self.frames)} fotogramas · {self.fps:g} FPS")
-        self.status.set("Abriendo video…")
-        self.job(fn,done)
-    def go(self,i):
-        if not self.frames:return
-        self.index=max(0,min(len(self.frames)-1,int(i))); self.slider.set(self.index); self.count(); self.draw()
-    def scrub(self,v):
-        if self.frames:
-            i=min(len(self.frames)-1,max(0,round(float(v))))
-            if i!=self.index:self.index=i; self.count(); self.draw()
-    def toggle_play(self):
-        if self.busy or not self.frames:return
-        self.playing=not self.playing; self.playbtn.configure(text="Pausa" if self.playing else "Ver")
-        if getattr(self,"play_timer",None):self.root.after_cancel(self.play_timer)
-        if self.playing:self.tick()
-    def tick(self):
-        if not self.playing:return
-        start=time.monotonic(); self.go((self.index+1)%len(self.frames))
-        self.play_timer=self.root.after(max(1,round(1000/self.fps-(time.monotonic()-start)*1000)),self.tick)
-    def draw(self):
-        c=self.canvas;c.delete("all"); cw=max(c.winfo_width(),2); ch=max(c.winfo_height(),2)
-        for label,b in self.views.items(): b.state(["selected" if self.view.get()==label else "!selected"])
-        if not self.frames:
-            c.create_text(cw/2,ch/2-32,text="Recorta tu primer video",fill=FG,font=("Segoe UI",18,"bold"))
-            c.create_text(cw/2,ch/2+3,text="Importa un clip, marca el objeto y comprueba el resultado.",width=max(10,cw-30),justify="center",fill=MUTED,font=("Segoe UI",10))
-            c.create_text(cw/2,ch/2+48,text="Abrir video   +",fill=ACCENT,font=("Segoe UI",12,"bold"),tags="open")
-            c.tag_bind("open","<Button-1>",lambda e:self.open_video() if not self.busy and not self.updating else None)
+                self.progress.setValue(100 if event=='done' else 0)
+                if event=='done':
+                    self.status.setText('Listo')
+                    a(b)
+                elif isinstance(b,engine.Cancelled):self.status.setText('Operación cancelada.')
+                else:self.error(b)
+    def check(self,auto=False):
+        if self.checking:return
+        self.checking=True
+        self.updatebutton.setText('Buscando…')
+        def worker():
+            try:result=updater.check()
+            except Exception as e:result=e
+            self.queue.put(('check',auto,result))
+        threading.Thread(target=worker,daemon=True).start()
+    def checked(self,auto,info):
+        self.checking=False
+        self.updatebutton.setText('Actualizaciones')
+        if isinstance(info,Exception):
+            self.updatebutton.setText('Reintentar búsqueda')
+            if not auto:self.error(info)
             return
-        self.filmstrip()
-        path=self.frames[self.index]; view=self.view.get()
-        sample=self.preview is not None and self.preview[0]==self.index
-        full=bool(self.result) and self.render_rev==self.rev
-        ready=sample or full
-        pending=not ready and view!="Original"
-        self.indicator.set("Original · falta calcular (F5)" if pending else "Video listo" if full else "Prueba de un fotograma" if sample else "Sin recorte")
-        if view!="Original" and sample: im=self.preview[1].copy()
+        if auto and not updater.should_notify(info):return
+        available=info['available']
+        dlg=QDialog(self)
+        dlg.setWindowTitle('Actualizaciones')
+        dlg.resize(510,440)
+        box=layout(dlg,pad=22)
+        label(box,'FRAMEFORGE STUDIO   /   '+updater.VERSION,'mint')
+        label(box,'Disponible '+info['latest'] if available else 'Estás al día','title')
+        notes=QTextEdit()
+        notes.setReadOnly(True)
+        notes.setPlainText(info['notes'] if available else (ROOT/'NOTES.txt').read_text('utf-8'))
+        box.addWidget(notes)
+        if available:
+            button(box,'Instalar ahora',dlg.accept,'primary')
+            r=row(box)
+            button(r,'Recordar más tarde',lambda:dlg.done(2))
+            button(r,'Saltar actualización',lambda:dlg.done(3),'plain')
+        else:button(box,'Cerrar',dlg.reject)
+        action=show_dialog(dlg)
+        if not available:return
+        if action==1 and self.discard():self.job(lambda:updater.prepare(info),lambda path:self.launch(path,False),False)
+        elif action in (2,3):
+            try:updater.save_skip(info['latest'] if action==3 else '')
+            except OSError as e:self.error(e)
+    def switch(self):
+        if self.ask('El editor se cerrará para cambiar el motor. ¿Continuar?') and self.discard():self.launch(ROOT,True)
+    def launch(self,path,change):
+        try:updater.launch(path,change)
+        except Exception as e:return self.error(e)
+        self.modified=False
+        self.close()
+    def closeEvent(self,e):
+        if self.busy:
+            self.status.setText('Espera a que termine la operación o pulsa Cancelar.')
+            e.ignore()
+        elif not self.discard():e.ignore()
         else:
-            with Image.open(self.result[self.index] if full and view!="Original" else path) as a: im=a.convert("RGBA")
-        if view=="Selección" and ready:
-            with Image.open(path) as a: base=a.convert("RGB")
-            im=Image.composite(Image.blend(base,Image.new("RGB",base.size,"#00f2a2"),.46),base,im.getchannel("A")).convert("RGBA")
-        w,h=im.size; scale=min(cw/w,ch/h); dw,dh=max(1,int(w*scale)),max(1,int(h*scale)); x=(cw-dw)//2;y=(ch-dh)//2
-        self.image_box=(x,y,dw,dh,w,h)
-        im=im.resize((dw,dh),Image.Resampling.LANCZOS)
-        if view=="Máscara" and ready: im=im.getchannel("A").convert("RGBA")
-        elif view=="Transparencia" and ready:
-            backdrop=Image.new("RGBA",(dw,dh),"#333944"); draw=ImageDraw.Draw(backdrop)
-            for yy in range(0,dh,16):
-                for xx in range(0,dw,16):
-                    if (xx//16+yy//16)%2:draw.rectangle((xx,yy,xx+15,yy+15),fill="#515968")
-            backdrop.alpha_composite(im); im=backdrop
-        self.display=ImageTk.PhotoImage(im);c.create_image(x,y,image=self.display,anchor="nw")
-        if pending or view in ("Original","Selección"):
-            for obj,px,py,label in self.prompts.get(self.index,[]):
-                sx=x+px*dw/w;sy=y+py*dh/h; color="#3dff98" if label else "#ff526b"
-                c.create_oval(sx-6,sy-6,sx+6,sy+6,fill=color,outline="black",width=2)
-                c.create_text(sx+13,sy-10,text=str(obj),fill=color,font=("Segoe UI",10,"bold"))
-        self.frame_label.set(f"{self.index+1}/{len(self.frames)}  ·  {self.index/self.fps:.2f}s  ·  {w}×{h}")
-    def count(self):self.prompt_label.set(f"{len(self.prompts.get(self.index,[]))} marcas aquí · {sum(map(len,self.prompts.values()))} total")
-    def mark(self,e,label):
-        if self.busy or not self.frames or not self.image_box:return
-        if self.view.get() not in ("Original","Selección") and ((self.preview and self.preview[0]==self.index) or (self.result and self.render_rev==self.rev)):
-            self.status.set("Vuelve a Selección para editar los puntos.")
-            return
-        if self.mode.get()=="Color" and not self.use_color_picker:self.use_color_picker=True
-        x,y,dw,dh,w,h=self.image_box
-        if not (x<=e.x<x+dw and y<=e.y<y+dh):return
-        px=min(w-1,int((e.x-x)*w/dw));py=min(h-1,int((e.y-y)*h/dh))
-        if self.use_color_picker:
-            with Image.open(self.frames[self.index]) as im:self.bgcolor=im.convert("RGB").getpixel((px,py))
-            self.use_color_picker=False;self.update_color()
-            if self.mode.get()=="Color":self.choose_view("Transparencia")
-            return
-        try: obj=self.obj.get()
-        except tk.TclError:return
-        if obj<1 or obj>32:return
-        self.prompts.setdefault(self.index,[]).append((obj,px,py,label));self.mask_valid=False;self.count();self.dirty();self.status.set("Marca añadida · Pulsa F5 para comprobar el recorte.")
-    def undo(self):
-        pts=self.prompts.get(self.index,[])
-        if pts:
-            pts.pop()
-            if not pts:self.prompts.pop(self.index)
-            self.mask_valid=False;self.count();self.dirty()
-    def clear_prompts(self):
-        self.prompts={};self.mask_valid=False;self.count();self.dirty()
-    def update_color(self):self.dirty();self.colorlabel.configure(text="Fondo: #%02X%02X%02X"%self.bgcolor);self.status.set("Color de fondo actualizado.")
-    def pick_color(self):
-        rgb,_=colorchooser.askcolor(color="#%02x%02x%02x"%self.bgcolor)
-        if rgb:self.bgcolor=tuple(round(x) for x in rgb);self.update_color()
-    def sample_color(self):
-        if self.frames:self.use_color_picker=True;self.view.set("Original");self.draw();self.status.set("Haz clic sobre el fondo del video.")
-    def settings(self):
-        s=dict(mode=self.mode.get(),color=self.bgcolor,threshold=self.threshold.get(),softness=self.softness.get(),particles=self.particles.get(),radius=self.radius.get(),grow=self.grow.get(),feather=self.feather.get())
-        if not (0<=s["threshold"]<=255 and 0<=s["softness"]<=255 and 0<=s["radius"]<=30 and -15<=s["grow"]<=15 and 0<=s["feather"]<=10):raise ValueError("Ajustes fuera de rango.")
-        return s
-    def process(self):self.run_process(False)
-    def recompose(self):self.run_process(True)
-    def run_process(self,reuse):
-        if not self.frames:self.status.set("Abre un video primero.");return
-        try:s=self.settings()
-        except Exception as e:messagebox.showerror("Ajustes",str(e));return
-        model,device=self.parameters()
-        if s["mode"]=="SAM 2":
-            if not reuse:
-                if not self.prompts or not all(any(p[3] and p[0]==obj for g in self.prompts.values() for p in g) for obj in {p[0] for g in self.prompts.values() for p in g}):
-                    messagebox.showwarning("Selección","Añade al menos un punto verde por cada objeto.");return
-            elif not self.mask_valid:
-                messagebox.showwarning("Sin máscara","Procesa con SAM 2 primero; las marcas nuevas necesitan seguimiento.");return
-        revision=self.rev
-        prompts={i:list(p) for i,p in self.prompts.items()}; frames=list(self.frames)
-        out=Path(tempfile.mkdtemp(prefix="rgba_",dir=self.clip))
-        masks=self.clip/"masks"; newmask=s["mode"]=="SAM 2" and not reuse
-        if newmask:self.mask_valid=False
-        def fn():
-            if newmask:
-                shutil.rmtree(masks,ignore_errors=True)
-                engine.sam_masks(frames,prompts,masks,model,device,self.cancel,self.report)
-            engine.render(frames,masks,out,s,self.cancel,self.report)
-            return sorted(out.glob("*.png"))
-        def done(data):
-            old=self.result[0].parent if self.result else None
-            self.result=data;self.render_rev=revision;self.preview=None
-            if newmask:self.mask_valid=revision==self.rev
-            if old and old!=out:shutil.rmtree(old,ignore_errors=True)
-            self.view.set("Transparencia");self.draw();self.status.set("Listo. Revisa la animación y exporta." if revision==self.rev else "Ajustes cambiados. Procesa de nuevo antes de exportar.")
-        self.job(fn,done)
-    def open_output(self):
-        self.tabs.select(self.output_tab)
-        self.status.set("Elige el formato en Salida y pulsa Exportar." if self.result else "Primero procesa el video completo.")
-    def export(self):
-        if not self.result:messagebox.showinfo("Sin resultado","Procesa primero.");return
-        if self.render_rev!=self.rev:
-            if not messagebox.askyesno("Resultado anterior","Hay marcas o ajustes sin procesar. ¿Exportar el resultado anterior?"):return
-        try:
-            kind=self.kind.get();cols=self.cols.get() if kind=="Spritesheet" else 1;limit=self.limit.get()
-            if not 1<=cols<=32 or not 1<=limit<=16384:raise ValueError("Ajustes de atlas inválidos.")
-        except Exception as e:messagebox.showerror("Error",str(e));return
-        with Image.open(self.result[0]) as im:
-            width,height=im.size
-        if kind=="Minecraft":
-            side=max(width,height)
-            if side*len(self.result)>limit:
-                max_side=limit//len(self.result)
-                messagebox.showwarning("Tamaño de textura",f"La tira requiere {side*len(self.result)} px de alto. Aumenta el límite, reduce los FPS o usa Spritesheet. Con este límite caben cuadros de hasta {max_side} px.")
-                return
-            if self.fps>20 and not messagebox.askyesno("Velocidad de Minecraft","Minecraft reproduce hasta 20 FPS. La animación irá más lenta. ¿Continuar?"):return
-        if kind=="Spritesheet" and max(width,height)>limit:
-            messagebox.showwarning("Tamaño del atlas","Aumenta el límite para que quepa al menos un fotograma.")
-            return
-        root=filedialog.askdirectory(title="Carpeta de exportación")
-        if not root:return
-        frames=list(self.result);fps=self.fps
-        def fn():
-            dest=Path(tempfile.mkdtemp(prefix="FrameForge_"+kind+"_",dir=root))
-            try:
-                engine.export_frames(frames,dest,kind,fps,cols,limit,self.cancel,self.report)
-                return dest
-            except Exception:
-                shutil.rmtree(dest,ignore_errors=True)
-                raise
-        def done(p):self.status.set(f"Exportado: {p}");messagebox.showinfo("Exportación lista",str(p))
-        self.status.set("Preparando la exportación…")
-        self.job(fn,done)
+            self.pause()
+            self.pulse.stop()
+            self.work.cleanup()
+            e.accept()
 
-if __name__=="__main__":
-    root=tk.Tk(); App(root); root.mainloop()
+def application():
+    if sys.platform=='win32':
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('JosueTwT.FrameForge.Studio')
+    app=QApplication.instance() or QApplication(sys.argv)
+    app.setStyle('Fusion')
+    app.setStyleSheet(STYLE)
+    app.setWindowIcon(QIcon(str(ROOT/'FrameForge.ico')))
+    return app
+
+if __name__=='__main__':
+    app=application()
+    win=Editor()
+    win.showMaximized()
+    sys.exit(show_dialog(app))

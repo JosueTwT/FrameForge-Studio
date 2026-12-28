@@ -1,4 +1,4 @@
-#define AppVersion "1.4.0"
+﻿#define AppVersion "2.0.0"
 [Setup]
 AppId=FrameForgeStudio.JosueTwT
 AppName=FrameForge Studio
@@ -28,6 +28,9 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; Flags: unchecked
 
 [Files]
+Source: "..\studio.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\title.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\NOTES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\app.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\engine.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\updater.py"; DestDir: "{app}"; Flags: ignoreversion
@@ -38,8 +41,8 @@ Source: "..\Instalador\install.ps1"; DestDir: "{app}\Instalador"; Flags: ignorev
 Source: "..\Instalador\install-core.ps1"; DestDir: "{app}\Instalador"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\FrameForge Studio"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; IconFilename: "{app}\FrameForge.ico"
-Name: "{autodesktop}\FrameForge Studio"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; IconFilename: "{app}\FrameForge.ico"; Tasks: desktopicon
+Name: "{group}\FrameForge Studio"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; AppUserModelID: "JosueTwT.FrameForge.Studio"; IconFilename: "{app}\FrameForge.ico"
+Name: "{autodesktop}\FrameForge Studio"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; AppUserModelID: "JosueTwT.FrameForge.Studio"; IconFilename: "{app}\FrameForge.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; Description: "Abrir FrameForge Studio"; Flags: nowait postinstall skipifsilent

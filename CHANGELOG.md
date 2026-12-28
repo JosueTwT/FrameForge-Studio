@@ -1,4 +1,17 @@
 # Cambios
+
+## 2.0.0
+
+
+- Editor Qt con visor central, inspector, miniaturas y un icono propio para Windows.
+- Proyectos .ffproj portátiles con varias animaciones, marcas, ajustes y recortes procesados.
+- Importación de secuencias PNG y exportación con nombre.
+- Bedrock HUD con activadores por título, atlas, tiempos por cuadro y paquete .mcpack.
+- Importación de paquetes HUD exportados por FrameForge 2.0.
+- Modo Solo muerte basado en el HUD de referencia, sin ruletas.
+
+La actualización instala Qt por internet. Guarda el proyecto antes de instalar. Los paquetes de recursos no detectan muertes por sí solos.
+
 ## 1.4.0
 - Avisos al iniciar con instalación voluntaria, recordatorio y opción de saltar una versión.
 - Corrección de Tiny, compatibilidad con etiquetas antiguas y validación de texto al empaquetar.

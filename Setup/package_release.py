@@ -3,10 +3,10 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 DIST=ROOT/"dist"
 DIST.mkdir(exist_ok=True)
-VERSION="1.4.0"
+VERSION="2.0.0"
 name=f"FrameForge-Studio-{VERSION}-Windows.zip"
 asset=DIST/name
-files=["app.py","engine.py","updater.py","updates.json","FrameForge.ico","LEEME.txt","Instalar.bat","Iniciar.bat",
+files=["studio.py","title.json","NOTES.txt","app.py","engine.py","updater.py","updates.json","FrameForge.ico","LEEME.txt","Instalar.bat","Iniciar.bat",
        "Instalador/install.ps1","Instalador/install-core.ps1"]
 for f in files+["Setup/FrameForge.iss",".github/workflows/windows-release.yml"]:
     if f.endswith((".py",".ps1",".txt",".json",".iss",".yml")):
@@ -23,6 +23,6 @@ with zipfile.ZipFile(asset) as z:
 prefix=f"https://github.com/JosueTwT/FrameForge-Studio/releases/download/v{VERSION}/"
 manifest={"version":VERSION,"package_url":prefix+name,"sha256":hashlib.sha256(asset.read_bytes()).hexdigest(),
           "setup_url":prefix+f"FrameForge-Studio-{VERSION}-Setup.exe",
-          "notes":"Vista previa interactiva, mejoras de exportación, corrección de SAM 2 y avisos de actualización al iniciar."}
+          "notes":(ROOT/"NOTES.txt").read_text(encoding="utf-8")}
 (DIST/"update-manifest.json").write_text(json.dumps(manifest,ensure_ascii=True,indent=2)+"\n",encoding="utf-8")
 print(asset)
