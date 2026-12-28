@@ -12,12 +12,14 @@ def slug(s):
 
 def fresh(name,fps,mode):
     return dict(name=name,fps=fps,mode=mode,model='tiny',device='auto',color=[0,0,0],threshold=22,softness=24,
-        particles='No',radius=10,grow=0,feather=0,marks={},offset_x=0,offset_y=-16,scale=80,layer=31,
-        cycles=1,token=name,legacy=True,edge=256,columns=8)
+        particles='No',radius=10,grow=0,feather=0,marks={},offset_x=0,offset_y=0,scale=100,layer=31,
+        cycles=1,token=name,legacy=False,edge=0,columns=8,fit=False,palette=[],tool="Lazo",action="Quitar")
 
 class Clip:
     def __init__(self,path,data,frames,result=None):
         self.path=path
+        for key,value in fresh(data['name'],data['fps'],data['mode']).items():
+            if key not in data:data[key]=value
         self.data=data
         self.frames=frames
         self.result=result or []
@@ -93,13 +95,26 @@ def grid(c,limit):
     with Image.open(c.frames[0]) as im:w,h=im.size
     d=c.data
     if d['edge']:
-        ratio=d['edge']/max(w,h)
+        ratio=min(1,d['edge']/max(w,h))
         w,h=max(1,round(w*ratio)),max(1,round(h*ratio))
     n=len(c.frames)
-    choices=[x for x in range(1,min(limit//w,n)+1) if math.ceil(n/x)*h<=limit]
-    if not choices:raise ValueError(f"{d['name']} no cabe. Reduce el lado del cuadro o aumenta el límite.")
-    cols=min(choices,key=lambda x:(math.ceil(n/x)*x-n,abs(x-d['columns'])))
-    return w,h,cols,math.ceil(n/cols)
+    # Maximize actual frame resolution before minimizing unused cells.
+    best=None
+    for cols in range(1,min(limit,n)+1):
+        rows=math.ceil(n/cols)
+        ratio=min(1,limit/(cols*w),limit/(rows*h),math.sqrt(67108864/(cols*rows*w*h)))
+        fw,fh=int(w*ratio),int(h*ratio)
+        if min(fw,fh)<1:continue
+        rank=(fw*fh,-(rows*cols-n),-abs(cols-d['columns']))
+        if best is None or rank>best[0]:best=(rank,(fw,fh,cols,rows))
+    if not best:raise ValueError('Demasiados fotogramas para una textura. Reduce los FPS.')
+    return best[1]
+
+def resolution(c,limit):
+    with Image.open(c.frames[0]) as im:src=im.size
+    w,h,x,y=grid(c,limit)
+    return (f"{c.data['name']}   ·   {src[0]} × {src[1]} → {w} × {h} px"
+        f"\nAtlas {x*w} × {y*h} px   ·   {x} × {y} cuadros", (w,h)!=src)
 
 def bedrock(clips,dest,name,limit,cancel,report):
     if not clips:raise ValueError('Selecciona una animación.')
@@ -140,10 +155,14 @@ def bedrock(clips,dest,name,limit,cancel,report):
         life=sum(f['duration'] for f in frames)*d['cycles']/1000
         hud[base]=dict(type='image',force_texture_reload=True,layer=d['layer'],offset=[d['offset_x'],d['offset_y']],
             texture='textures/ui/'+key,anchor_from='center',anchor_to='center',size=[str(d['scale'])+'%',str(d['scale'])+'%'],
-            keep_ratio=True,uv='@hud.'+base+'_uv',uv_size=[w,h],disable_anim_fast_forward=True,anims=['@hud.'+base+'_life'],
+            keep_ratio=d['fit'],alpha='@hud.'+base+'_life',uv='@hud.'+base+'_uv',uv_size=[w,h],disable_anim_fast_forward=True,
             bindings=[dict(binding_name='#hud_title_text_string'),dict(binding_type='view',source_property_name="(#hud_title_text_string = '"+token(d)+"')",target_property_name='#visible')])
         hud[base+'_uv']=dict(anim_type='aseprite_flip_book',initial_uv=[0,0])
-        hud[base+'_life']=dict(anim_type='wait',duration=life,destroy_at_end=base)
+        # Bind lifetime to the image alpha. The UV animation must not own the control.
+        hud[base+'_life']={'anim_type':'alpha','easing':'linear','from':1,'to':1,
+            'duration':max(.001,life-.001),'next':'@hud.'+base+'_stop'}
+        hud[base+'_stop']={'anim_type':'alpha','easing':'linear','from':1,'to':0,
+            'duration':.001,'destroy_at_end':base}
         hud[base+'_factory']=dict(type='panel',factory=dict(name='hud_title_text_factory',control_ids=dict(hud_title_text=base+'@hud.'+base)))
         factories.append({base+'_factory@hud.'+base+'_factory':{}})
     expr='('+' and '.join("not (#text = '"+t+"')" for t in triggers)+')'
@@ -200,7 +219,7 @@ def import_pack(path,base,cancel,report):
             return z.read(name)
         hud=json.loads(read('ui/hud_screen.json'))
         entries=[(key,entry) for key,entry in hud.items() if key.startswith('ff_') and isinstance(entry,dict) and entry.get('type')=='image']
-        if not entries:raise ValueError('Selecciona un .mcpack de FrameForge 2.0.')
+        if not entries:raise ValueError('Selecciona un .mcpack de FrameForge 2.x.')
         for index,(key,entry) in enumerate(entries):
             name=slug(key[3:])
             target='textures/ui/'+name
@@ -216,7 +235,7 @@ def import_pack(path,base,cancel,report):
             if not 0<fps<=1000:raise ValueError('FPS inválidos.')
             d=fresh(name,fps,'Original')
             binding=entry['bindings'][1]['source_property_name'].split("'")[1]
-            d.update(legacy=binding.startswith(','),token=binding.lstrip(', '),cycles=cycles,
+            d.update(fit=entry.get('keep_ratio',True),legacy=binding.startswith(','),token=binding.lstrip(', '),cycles=cycles,
                 offset_x=int(entry['offset'][0]),offset_y=int(entry['offset'][1]),layer=int(entry['layer']),
                 scale=int(entry['size'][0].rstrip('%')),edge=0)
             token(d)

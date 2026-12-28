@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
 ROOT=Path(__file__).resolve().parent
-VERSION="2.0.0"
+VERSION="2.1.0"
 MANIFEST="https://raw.githubusercontent.com/JosueTwT/FrameForge-Studio/main/update-manifest.json"
 RELEASES="https://github.com/JosueTwT/FrameForge-Studio/releases"
 PREFIX=RELEASES+"/download/"

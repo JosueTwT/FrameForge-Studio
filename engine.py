@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, math, re, shutil, subprocess, time, urllib.request
 from pathlib import Path
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageDraw, ImageChops
 
 ROOT = Path(__file__).resolve().parent
 LABELS = {"tiny":"Tiny (rápido)", "small":"Small", "base+":"Base+", "large":"Large"}
@@ -93,6 +93,48 @@ def checkpoint(model, cancel, report):
             partial.unlink(missing_ok=True)
     return destination, config
 
+def shape_mask(size,points):
+    area=Image.new('L',size)
+    pen=ImageDraw.Draw(area)
+    for p in points:
+        if len(p)>4:
+            pen.polygon([tuple(pair) for pair in p[4]],fill=255 if p[3] else 0)
+        else:
+            x,y=p[1:3]
+            r=max(2,round(min(size)*.008))
+            pen.ellipse((x-r,y-r,x+r,y+r),fill=255 if p[3] else 0)
+    return area
+
+def seed(predictor,state,idx,obj,points,size):
+    if any(len(p)>4 and p[3] for p in points):
+        mask=shape_mask(size,points)
+        if not mask.getbbox():raise ValueError('El lazo está vacío. Dibuja una zona para incluir.')
+        predictor.add_new_mask(inference_state=state,frame_idx=idx,obj_id=obj,mask=np.asarray(mask)>0)
+        return
+    samples=[]
+    for p in points:
+        if len(p)==4:samples.append(p)
+        else:
+            # A negative contour paired with positive point prompts.
+            region=shape_mask(size,[[obj,0,0,1,p[4]]])
+            yy,xx=np.nonzero(np.asarray(region))
+            for j in np.linspace(0,len(xx)-1,min(24,len(xx)),dtype=int):
+                samples.append([obj,int(xx[j]),int(yy[j]),0])
+    predictor.add_new_points_or_box(inference_state=state,frame_idx=idx,obj_id=obj,
+        points=np.array([[p[1],p[2]] for p in samples],np.float32),
+        labels=np.array([p[3] for p in samples],np.int32))
+
+def manual_masks(frames,marks,maskdir,cancel,report):
+    if not marks:raise ValueError('Dibuja el contorno en un cuadro.')
+    maskdir.mkdir(parents=True,exist_ok=True)
+    with Image.open(frames[0]) as im:size=im.size
+    area=None
+    for i in range(len(frames)):
+        check(cancel)
+        if i in marks or area is None:area=shape_mask(size,marks[i if i in marks else min(marks)])
+        area.save(maskdir/f'{i:06d}.png',compress_level=1)
+        report(100*(i+1)/len(frames),'Aplicando contorno')
+
 _predictor_cache={}
 def sam_masks(frames, prompts, maskdir, model, device, cancel, report):
     try:
@@ -111,7 +153,7 @@ def sam_masks(frames, prompts, maskdir, model, device, cancel, report):
     with tempfile.TemporaryDirectory(prefix="sam2_jpg_") as tmp:
         for i,f in enumerate(frames):
             check(cancel)
-            with Image.open(f) as im: im.convert("RGB").save(Path(tmp)/f"{i:06d}.jpg", quality=95)
+            with Image.open(f) as im: im.convert("RGB").save(Path(tmp)/f"{i:06d}.jpg", quality=98,subsampling=0)
             if i%20==0: report(0,f"Preparando imágenes SAM 2: {i+1}/{len(frames)}")
         report(0, f"Cargando SAM 2 en {device}…")
         # SAM 2 may otherwise enter BF16 mixed precision on supported GPUs.
@@ -134,9 +176,8 @@ def sam_masks(frames, prompts, maskdir, model, device, cancel, report):
                 check(cancel)
                 for obj in sorted({p[0] for p in group}):
                     points = [p for p in group if p[0]==obj]
-                    predictor.add_new_points_or_box(inference_state=state,frame_idx=idx,obj_id=obj,
-                        points=np.array([[p[1],p[2]] for p in points],np.float32),
-                        labels=np.array([p[3] for p in points],np.int32))
+                    with Image.open(frames[idx]) as source:
+                        seed(predictor,state,idx,obj,points,source.size)
             first = min(prompts)
             seen = set()
             for reverse in ([False,True] if first>0 else [False]):
@@ -156,15 +197,33 @@ def color_alpha(rgb, color, threshold, softness):
     if softness==0: return (dist>threshold).astype(np.uint8)*255
     return np.uint8(np.clip((dist-threshold)/softness,0,1)*255)
 
+def palette_alpha(rgb,settings,base=None):
+    rules=settings.get('palette',[])
+    if not rules and base is None:rules=[['Quitar',settings['color']]]
+    if not rules:return base
+    # Work in small horizontal strips even on 4K frames.
+    alpha=np.array(base,copy=True) if base is not None else np.full(rgb.shape[:2],
+        255 if any(mode=='Quitar' for mode,_ in rules) else 0,dtype=np.uint8)
+    for start in range(0,len(alpha),128):
+        target=alpha[start:start+128]
+        part=rgb[start:start+128]
+        for action,color in rules:
+            outside=color_alpha(part,color,settings['threshold'],settings['softness'])
+            if action=='Conservar':np.maximum(target,255-outside,out=target)
+            else:np.minimum(target,outside,out=target)
+    return Image.fromarray(alpha)
+
 def render(frames, masks, out, settings, cancel, report):
     out.mkdir(parents=True,exist_ok=True)
     for i,f in enumerate(frames):
         check(cancel)
-        im = Image.open(f).convert("RGB")
+        with Image.open(f) as source:
+            original=source.convert('RGBA').getchannel('A') if 'A' in source.getbands() or 'transparency' in source.info else None
+            im=source.convert("RGB")
         rgb = np.array(im)
         mode = settings["mode"]
         if mode=="Color":
-            alpha = Image.fromarray(color_alpha(rgb,settings["color"],settings["threshold"],settings["softness"]))
+            alpha = palette_alpha(rgb,settings)
         else:
             alpha = Image.open(masks/f"{i:06d}.png").convert("L")
         grow = settings["grow"]
@@ -178,8 +237,10 @@ def render(frames, masks, out, settings, cancel, report):
                 near=np.asarray(alpha.filter(ImageFilter.MaxFilter(2*r+1)))>0 if r else np.asarray(alpha)>0
                 extras=np.where(near,extras,0)
             alpha=Image.fromarray(np.maximum(np.asarray(alpha),extras).astype(np.uint8))
+        if mode!='Color':alpha=palette_alpha(rgb,settings,alpha)
+        if original is not None:alpha=ImageChops.multiply(alpha,original)
         im.putalpha(alpha)
-        im.save(out/f"{i:06d}.png")
+        im.save(out/f"{i:06d}.png",compress_level=2)
         report((i+1)*100/len(frames),f"Componiendo: {i+1}/{len(frames)}")
 
 def export_frames(frames, dest, kind, fps, columns, limit, cancel, report):
@@ -235,6 +296,8 @@ def preview_frame(frame,marks,settings,model,device,cancel,report):
     import tempfile
     with tempfile.TemporaryDirectory(prefix='ff-preview-') as folder:
         work=Path(folder)
+        if settings["mode"]=="Lazo fijo":
+            manual_masks([frame],{0:marks},work/"masks",cancel,report)
         if settings["mode"]=="SAM 2":
             sam_masks([frame],{0:marks},work/"masks",model,device,cancel,report)
         check(cancel)

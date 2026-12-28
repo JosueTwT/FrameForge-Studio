@@ -1,4 +1,4 @@
-FrameForge Studio 2.0.0 | Windows 10/11 x64
+FrameForge Studio 2.1.0 | Windows 10/11 x64
 
 Extrae todo el ZIP y ejecuta Instalar.bat. Si ya tienes FrameForge, cierra el editor primero.
 El instalador usa internet para preparar Python 3.11, Qt, FFmpeg y el motor elegido.
@@ -7,6 +7,6 @@ CPU permite usar SAM 2 sin NVIDIA. Color sirve para fondos planos. El primer uso
 Ctrl+I importa un video. F5 revisa un cuadro. Ctrl+S guarda un proyecto portátil y Ctrl+O lo abre. Ctrl+E exporta.
 Guarda antes de cerrar. Los proyectos incluyen las imágenes y pueden ocupar mucho espacio.
 Para un PNG transparente elige Original. Para SAM 2 añade puntos verdes con clic izquierdo y rojos con el derecho.
-Para Bedrock selecciona la animación de muerte, elige Solo muerte y abre el .mcpack. Activa el paquete y copia el comando de comandos.txt sin cambiar los espacios. El mapa debe enviar el título al morir.
+Para Bedrock exporta la animación seleccionada y abre el .mcpack. En proyectos antiguos usa Restablecer HUD para aplicar los valores nuevos. Activa el paquete y copia el comando de comandos.txt sin cambiar los espacios. El mapa debe enviar el título al morir.
 El HUD adapta el ejemplo de Darkbasement Studio (Elmamthim, Senyugamer y Viruz).
 Consulta NOTES.txt para ver las novedades. Registro local en %LOCALAPPDATA%\FrameForge\diagnostico.log

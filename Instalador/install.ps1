@@ -38,7 +38,7 @@ $form.Font=New-Object Drawing.Font('Segoe UI',10)
 function Label($text,$x,$y,$w,$h) {
   $l=New-Object Windows.Forms.Label; $l.Text=$text; $l.Location=New-Object Drawing.Point($x,$y); $l.Size=New-Object Drawing.Size($w,$h); $form.Controls.Add($l); return $l
 }
-$brand=Label 'FrameForge Studio 2.0.0' 24 18 620 42
+$brand=Label 'FrameForge Studio 2.1.0' 24 18 620 42
 $brand.Font=New-Object Drawing.Font('Segoe UI',22,[Drawing.FontStyle]::Bold); $brand.ForeColor=[Drawing.Color]::Aquamarine
 $null=Label 'Selecciona un motor. Podrás cambiarlo más adelante desde el programa.' 27 64 620 34
 $null=Label 'Carpeta de instalación' 27 102 620 24

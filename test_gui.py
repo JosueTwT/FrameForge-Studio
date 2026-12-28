@@ -39,10 +39,42 @@ win.resize(1100,680)
 app.processEvents()
 assert not win.grab().isNull()
 print('UI',win.size(),win.canvas.size())
+win.seek(len(files)-1)
+win.advance()
+assert win.clip.index==len(files)-1
+win.loop.setChecked(True)
+win.advance()
+assert win.clip.index==0
+win.clip.data.update(mode='Lazo fijo')
+win.invalidate()
+win.tab(0)
+win.mark(70,50,1,[[70,50],[120,50],[120,90],[70,90]])
+win.mark(80,60,0,[[80,60],[84,60],[84,64],[80,64]])
+win.preview()
+wait()
+assert win.clip.preview[1].getpixel((82,62))[3]==0 and win.clip.preview[1].getpixel((72,52))[3]==255
+win.process()
+wait()
+assert len(win.clip.result)==5
+win.clip.data.update(mode='Color',action='Conservar')
+win.invalidate()
+win.tab(1)
+win.mark(100,100,1)
+wait()
+assert win.clip.data['palette']==[['Conservar',[255,0,0]]]
+assert win.clip.preview[1].getpixel((72,52))[3]==255
+win.flip_color(0)
+wait()
+assert win.clip.preview[1].getpixel((72,52))[3]==0
+win.remove_color(0)
+wait()
+win.tab(2)
+win.fullscreen()
+assert win.clip.data['scale']==100 and not errors,errors
 win.modified=False
 win.close()
 from unittest.mock import patch
-with patch.object(updater,'check',return_value=dict(available=True,latest='2.1.0',notes='Prueba de notas')),patch.object(updater,'save_skip') as skip,patch.object(updater,'should_notify',return_value=True):
+with patch.object(updater,'check',return_value=dict(available=True,latest='2.2.0',notes='Prueba de notas')),patch.object(updater,'save_skip') as skip,patch.object(updater,'should_notify',return_value=True):
     win=Editor(True)
     win.show()
     def dismiss():
@@ -59,7 +91,7 @@ with patch.object(updater,'check',return_value=dict(available=True,latest='2.1.0
     while not skip.called and time.time()<end:
         app.processEvents()
         time.sleep(.02)
-    skip.assert_called_once_with('2.1.0')
+    skip.assert_called_once_with('2.2.0')
     t.stop()
     win.close()
     print('Startup notification and notes OK')

@@ -52,3 +52,39 @@ with tempfile.TemporaryDirectory() as tmp:
         folder=studio.export(loaded[:1],base,'Test'+kind,kind,4096,*args)
         assert any(f.name.lower().startswith('test') for f in folder.iterdir())
     print('Portable project, two HUD packs, metadata, alpha, grid, time and named exports OK')
+
+import engine,numpy as np
+from unittest.mock import Mock
+d=studio.fresh('impacto',24,'Color')
+assert d['scale']==100 and d['offset_y']==0 and d['edge']==0 and d['cycles']==1 and not d['fit']
+assert studio.command(d)=='/title @s title impacto'
+rgb=np.array([[[255,0,0],[0,255,0],[0,0,255],[1,1,1]]],dtype=np.uint8)
+d.update(palette=[['Conservar',[255,0,0]],['Conservar',[0,0,255]]])
+assert list(np.asarray(engine.palette_alpha(rgb,d))[0])==[255,0,255,0]
+d.update(palette=[['Quitar',[255,0,0]],['Quitar',[0,0,255]]])
+assert list(np.asarray(engine.palette_alpha(rgb,d))[0])==[0,255,0,255]
+d['palette'].append(['Conservar',[255,0,0]])
+assert list(np.asarray(engine.palette_alpha(rgb,d))[0])==[255,255,0,255]
+predictor=Mock()
+engine.seed(predictor,None,2,1,[[1,1,1,1,[[1,1],[18,1],[18,18],[1,18]]],[1,4,4,0,[[4,4],[8,4],[8,8],[4,8]]]],(20,20))
+mask=predictor.add_new_mask.call_args.kwargs['mask']
+assert mask[3,3] and not mask[7,7] and not mask[0,0]
+with tempfile.TemporaryDirectory() as tmp:
+    base=Path(tmp)
+    im=Image.new('RGBA',(640,360),(255,0,0,144))
+    file=base/'000000.png'
+    im.save(file)
+    engine.render([file],None,base/'out',d,*args)
+    with Image.open(base/'out/000000.png') as out:assert out.getpixel((0,0))[3]==144
+    d.update(mode='Original')
+    c=studio.Clip(base,d,[file]*48)
+    assert studio.grid(c,8192)[:2]==(640,360)
+    assert studio.resolution(c,2048)[1]
+    dest=studio.export([c],base,'Impacto','Bedrock',8192,*args)
+    hud=json.loads((dest/'Impacto/ui/hud_screen.json').read_text())
+    assert hud['ff_impacto']['size']==['100%','100%'] and not hud['ff_impacto']['keep_ratio']
+    assert hud['ff_impacto']['alpha']=='@hud.ff_impacto_life'
+    assert hud['ff_impacto_life']['next']=='@hud.ff_impacto_stop'
+    assert abs(hud['ff_impacto_life']['duration']+hud['ff_impacto_stop']['duration']-2)<1e-6
+    assert hud['ff_impacto_stop']['destroy_at_end']=='ff_impacto' and hud['ff_impacto_stop']['to']==0
+    print('HUD 100%, native resolution, lifetime, palette and lasso OK')

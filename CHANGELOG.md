@@ -1,5 +1,17 @@
 # Cambios
 
+## 2.1.0
+
+- Nuevos clips al 100 % del HUD, centrados, sin el límite inicial de 256 px. El editor avisa si debe reducir la resolución.
+- Nombre basado en el archivo. La exportación usa la animación activa por defecto.
+- Un ciclo por título. Al terminar se oculta y elimina el control del HUD. El bucle del visor es opcional.
+- Lazo libre para SAM 2 y recorte fijo sin IA. Usa el botón derecho para restar.
+- Paleta con cuentagotas, muestras editables y reglas para conservar o quitar colores.
+- Conservación del canal alfa original y reutilización de máscaras en la vista previa.
+
+En proyectos anteriores, usa Bedrock > Restablecer HUD y vuelve a exportar desde los originales. Un paquete ya reducido no recupera los detalles perdidos.
+
+
 ## 2.0.0
 
 

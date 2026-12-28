@@ -1,10 +1,10 @@
-Novedades de FrameForge Studio 2.0
+FrameForge Studio 2.1.0
 
-• Editor Qt con visor central, inspector, miniaturas y un icono propio para Windows.
-• Proyectos .ffproj portátiles con varias animaciones, marcas, ajustes y recortes procesados.
-• Importación de secuencias PNG y exportación con nombre.
-• Bedrock HUD con activadores por título, atlas, tiempos por cuadro y paquete .mcpack.
-• Importación de paquetes HUD exportados por FrameForge 2.0.
-• Modo Solo muerte basado en el HUD de referencia, sin ruletas.
+• Nuevos clips al 100 % del HUD, centrados, sin el límite inicial de 256 px. El editor avisa si debe reducir la resolución.
+• Nombre basado en el archivo. La exportación usa la animación activa por defecto.
+• Un ciclo por título. Al terminar se oculta y elimina el control del HUD. El bucle del visor es opcional.
+• Lazo libre para SAM 2 y recorte fijo sin IA. Usa el botón derecho para restar.
+• Paleta con cuentagotas, muestras editables y reglas para conservar o quitar colores.
+• Conservación del canal alfa original y reutilización de máscaras en la vista previa.
 
-La actualización instala Qt por internet. Guarda el proyecto antes de instalar. Los paquetes de recursos no detectan muertes por sí solos.
+En proyectos anteriores, usa Bedrock > Restablecer HUD y vuelve a exportar desde los originales. Un paquete ya reducido no recupera los detalles perdidos.

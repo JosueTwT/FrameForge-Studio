@@ -113,6 +113,8 @@ class Canvas(QWidget):
         self.setMinimumSize(260,135)
         self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
         self.image=None
+        self.stroke=[]
+        self.include=True
         self.rectimg=QRect()
         self.setCursor(Qt.CrossCursor)
         self.tile=QPixmap(28,28)
@@ -144,22 +146,55 @@ class Canvas(QWidget):
             p.fillRect(r,QBrush(self.tile))
             p.setRenderHint(QPainter.SmoothPixmapTransform,True)
             p.drawPixmap(r,self.image)
-            if self.win.view in (0,1) or self.win.pending:
-                for obj,x,y,pos in self.win.clip.data['marks'].get(self.win.clip.index,[]):
-                    at=QPointF(r.x()+x*r.width()/self.image.width(),r.y()+y*r.height()/self.image.height())
+            if self.win.clip.data['mode'] in ('SAM 2','Lazo fijo') and (self.win.view==0 or self.win.pending or self.stroke):
+                def at(x,y):
+                    return QPointF(r.x()+x*r.width()/self.image.width(),r.y()+y*r.height()/self.image.height())
+                def polygon(points,positive):
+                    ink=QColor('#66ffd6' if positive else '#ff6580')
+                    p.setPen(QPen(ink,2))
+                    ink.setAlpha(48)
+                    p.setBrush(ink)
+                    p.drawPolygon(QPolygonF([at(x,y) for x,y in points]))
+                for mark in self.win.clip.data['marks'].get(self.win.clip.index,[]):
+                    obj,x,y,pos=mark[:4]
+                    if len(mark)>4:polygon(mark[4],pos);continue
+                    center=at(x,y)
                     p.setPen(QPen(QColor('#0b1017'),2))
                     p.setBrush(QColor('#64ffd3' if pos else '#ff557d'))
-                    p.drawEllipse(at,7,7)
-                    p.drawText(QRectF(at.x()-8,at.y()-8,16,16),Qt.AlignCenter,str(obj))
+                    p.drawEllipse(center,7,7)
+                    p.drawText(QRectF(center.x()-8,center.y()-8,16,16),Qt.AlignCenter,str(obj))
+                if self.stroke:polygon(self.stroke,self.include)
         p.end()
-    def mousePressEvent(self,e):
-        if self.image is None:
-            self.win.add()
-            return
-        r=self.rectimg
+    def coords(self,e):
         at=e.position().toPoint() if hasattr(e,'position') else e.pos()
-        if r.contains(at):
-            self.win.mark(int((at.x()-r.x())*self.image.width()/r.width()),int((at.y()-r.y())*self.image.height()/r.height()),int(e.button()!=Qt.RightButton))
+        r=self.rectimg
+        if not r.contains(at) and not self.stroke:return None
+        return [min(n-1,max(0,int(v*n/max(1,span)))) for v,n,span in (
+            (at.x()-r.x(),self.image.width(),r.width()),(at.y()-r.y(),self.image.height(),r.height()))]
+    def mousePressEvent(self,e):
+        if self.image is None:return self.win.add()
+        self.win.pause()
+        pt=self.coords(e)
+        if pt is None:return
+        c=self.win.clip
+        self.include=int(e.button()!=Qt.RightButton)
+        if not self.win.picking and c.data['mode'] in ('SAM 2','Lazo fijo') and c.data['tool']=='Lazo':
+            self.stroke=[pt]
+            self.update()
+        else:self.win.mark(*pt,self.include)
+    def mouseMoveEvent(self,e):
+        if self.stroke:
+            pt=self.coords(e)
+            if pt!=self.stroke[-1]:
+                self.stroke.append(pt)
+                self.update()
+    def mouseReleaseEvent(self,e):
+        if not self.stroke:return
+        self.mouseMoveEvent(e)
+        points=self.stroke
+        self.stroke=[]
+        self.win.mark(*points[0],self.include,points if len(points)>=3 else None)
+        self.update()
 
 class Strip(QWidget):
     def __init__(self,win):
@@ -236,7 +271,7 @@ class Editor(QMainWindow):
         brand=label(head,'')
         brand.setPixmap(self.windowIcon().pixmap(37,37))
         label(head,'FrameForge','title')
-        label(head,'STUDIO   /   2.0','mint')
+        label(head,'STUDIO   /   2.1','mint')
         head.addSpacing(15)
         button(head,'Nuevo',self.new,'plain','Ctrl+N')
         button(head,'Abrir',self.open_project,'plain','Ctrl+O')
@@ -277,12 +312,12 @@ class Editor(QMainWindow):
         self.note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         acts=row(center)
         button(acts,'Vista previa   F5',self.preview,'','F5')
-        button(acts,'Procesar video',self.process,'primary','Ctrl+Return')
+        self.processbtn=button(acts,'Procesar video',self.process,'primary','Ctrl+Return')
         right=panel(middle,296,pad=10)
         label(right,'INSPECTOR','cap')
         self.tabrow=row(right,2)
         self.tabs=[]
-        for i,t in enumerate(['Recorte','Bordes','Bedrock']):
+        for i,t in enumerate(['Recorte','Colores','Bedrock']):
             b=button(self.tabrow,t,lambda i=i:self.tab(i),'plain')
             b.setCheckable(True)
             self.tabs.append(b)
@@ -298,6 +333,8 @@ class Editor(QMainWindow):
         button(bar,'−1',lambda:self.seek(self.clip.index-1) if self.clip else None,'plain')
         self.play=button(bar,'▶   Reproducir',self.toggle,'','Space')
         button(bar,'+1',lambda:self.seek(self.clip.index+1) if self.clip else None,'plain')
+        self.loop=QCheckBox('Bucle')
+        bar.addWidget(self.loop)
         self.slider=QSlider(Qt.Horizontal)
         self.slider.valueChanged.connect(self.seek)
         bar.addWidget(self.slider,1)
@@ -329,18 +366,27 @@ class Editor(QMainWindow):
             box.addStretch()
             return
         d=c.data
+        c.last_name=d['name']
+        self.processbtn.setText('Seguir objeto' if d['mode']=='SAM 2' else 'Procesar video')
         def change(key,value):
             if self.clip is not c or value==d[key]:return
             d[key]=value
             self.dirty()
-            if key=='name':self.refresh()
+            if key=='name':
+                if d['token']==getattr(c,'last_name',''):
+                    try:d['token']=studio.slug(value)
+                    except ValueError:pass
+                c.last_name=value
+                self.refresh()
             if key=='fps':
                 self.pause()
                 self.draw()
             if key in ['mode','device','model']:c.mask=False
             if key in ['mode','color','model','device','grow','feather','particles','threshold','softness','radius']:
                 self.invalidate()
-            if key=='mode':QTimer.singleShot(0,lambda:self.tab(self.page))
+            if key=='mode':
+                self.canvas.stroke=[]
+                QTimer.singleShot(0,lambda:self.tab(self.page))
             if i==2 and hasattr(self,'bedinfo'):self.bed_info()
         def field(key,text):
             label(box,text,'dim')
@@ -369,7 +415,14 @@ class Editor(QMainWindow):
         if i==0:
             field('name','Nombre de animación')
             number('fps','FPS de salida',0.1,240,True)
-            options('mode','Método',{'SAM 2':'SAM 2  ·  Objeto','Color':'Color  ·  Fondo plano','Original':'Original  ·  Sin recorte'})
+            options('mode','Método',{'SAM 2':'SAM 2  ·  Objeto','Lazo fijo':'Lazo fijo  ·  Sin IA','Color':'Color  ·  Paleta','Original':'Original  ·  Sin recorte'})
+            if d['mode'] in ('SAM 2','Lazo fijo'):
+                options('tool','Herramienta',{'Lazo':'Lazo libre','Puntos':'Puntos'})
+                label(box,'Arrastra para incluir. Usa el botón derecho para restar. Un clic añade un punto.','mint',True)
+                if d['mode']=='Lazo fijo':
+                    label(box,'El contorno queda fijo hasta el siguiente cuadro marcado.','dim',True)
+                    button(box,'Deshacer trazo',lambda:self.undo(False))
+                    button(box,'Limpiar cuadro',lambda:self.undo(True),'plain')
             if d['mode']=='SAM 2':
                 options('model','Modelo',engine.LABELS)
                 options('device','Procesador',{'auto':'Automático','cpu':'CPU  ·  Sin CUDA','cuda':'NVIDIA  ·  CUDA'})
@@ -380,19 +433,42 @@ class Editor(QMainWindow):
                 self.obj.setValue(getattr(c,'obj',1))
                 self.obj.valueChanged.connect(lambda v:setattr(c,'obj',v))
                 r.addWidget(self.obj)
-                label(box,'Clic izquierdo para conservar. Clic derecho para excluir. F5 prueba solo este cuadro.','dim',True)
+                label(box,'Marca un solo cuadro y pulsa Seguir objeto. SAM 2 seguirá el objeto hacia adelante y atrás. F5 prueba este cuadro.','dim',True)
                 button(box,'Deshacer marca',lambda:self.undo(False))
                 button(box,'Limpiar este cuadro',lambda:self.undo(True),'plain')
             elif d['mode']=='Color':
-                label(box,'Haz clic sobre el fondo del original. Afina el resultado en Bordes.','dim',True)
-                button(box,'Tomar muestra',self.sample)
+                label(box,'Haz clic sobre el fondo del original. Afina el resultado en Colores.','dim',True)
+                button(box,'Editar paleta',lambda:self.tab(1),'purple')
             else:label(box,'Exporta directamente los fotogramas con su transparencia original.','dim',True)
         elif i==1:
             if d['mode']=='SAM 2':
                 options('particles','Recuperar destellos',{'No':'Desactivado','Cerca':'Cerca del objeto','Global':'Toda la escena'})
                 number('radius','Radio (px)',0,30)
-            button(box,'Fondo   ·   #%02X%02X%02X'%tuple(d['color']),self.choose_color)
-            button(box,'Cuentagotas',self.sample)
+            label(box,'PALETA DE COLOR','cap')
+            if d['mode']=='Original':
+                label(box,'Cambia a Color para aplicar la paleta.','dim',True)
+                button(box,'Usar método Color',lambda:change('mode','Color'))
+            else:
+                options('action','Para la próxima muestra',{'Quitar':'Quitar color','Conservar':'Conservar color'})
+                buttons=row(box)
+                button(buttons,'Cuentagotas',self.sample,'purple')
+                button(buttons,'＋ Manual',self.choose_color)
+                if not d['palette']:
+                    label(box,'Sin muestras. En Color se quita el fondo de referencia.','dim',True)
+                for j,(action,rgb) in enumerate(d['palette']):
+                    r=row(box,3)
+                    hexval='#%02X%02X%02X'%tuple(rgb)
+                    chip=button(r,'',lambda j=j:self.choose_color(j))
+                    chip.setFixedSize(26,26)
+                    chip.setStyleSheet('background:'+hexval+';border:1px solid #7f879d;')
+                    label(r,hexval,'dim')
+                    button(r,action,lambda j=j:self.flip_color(j),'plain')
+                    button(r,'×',lambda j=j:self.remove_color(j),'plain')
+                if d['palette']:
+                    label(box,'Pulsa el color para editarlo o su acción para invertirla. La última regla tiene prioridad.','dim',True)
+                if d['mode']=='Color':
+                    label(box,'Solo Conservar aísla los tonos elegidos. Si añades Quitar se parte del original.','dim',True)
+                button(box,'Fondo base  ·  #%02X%02X%02X'%tuple(d['color']),lambda:self.choose_color(-1),'plain')
             number('threshold','Umbral',0,255)
             number('softness','Suavidad',0,255)
             number('grow','Expandir (px)',-15,15)
@@ -400,27 +476,33 @@ class Editor(QMainWindow):
             label(box,'Si ya procesaste con SAM 2, puedes aplicar los cambios de borde sin repetir el seguimiento.','dim',True)
             button(box,'Recomponer',lambda:self.process(True))
         else:
+            button(box,'Restablecer HUD  ·  100 %',self.fullscreen,'purple')
+            options('fit','Encuadre',{False:'Llenar toda la pantalla',True:'Mantener proporción'})
             field('token','Activador del título')
             cb=QCheckBox('Prefijo del HUD original')
             cb.setChecked(d['legacy'])
             cb.toggled.connect(lambda state:change('legacy',state))
             box.addWidget(cb)
             button(box,'Copiar comando',self.copy_command)
-            number('edge','Lado mayor¹',0,4096)
-            number('columns','Columnas¹',1,128)
+            number('edge','Lado máx.¹',0,4096)
+            number('columns','Columnas',1,128)
             number('scale','Escala (%)',1,300)
             number('offset_x','Posición X',-4096,4096)
             number('offset_y','Posición Y',-4096,4096)
             number('layer','Capa',0,500)
-            number('cycles','Ciclos visibles',1,100)
+            number('cycles','Ciclos totales',1,100)
             self.bedinfo=label(box,'','mint',True)
             self.bed_info()
-            label(box,'¹ En píxeles. 0 conserva el tamaño. Se prioriza una cuadrícula sin huecos. Ajusta los FPS en Recorte.','dim',True)
+            label(box,'¹ 0 usa la mayor resolución que cabe, hasta la original. Un ciclo reproduce el clip una sola vez.','dim',True)
         box.addStretch()
+    def fullscreen(self):
+        self.clip.data.update(scale=100,offset_x=0,offset_y=0,fit=False,edge=0,cycles=1)
+        self.dirty()
+        self.tab(2)
     def bed_info(self):
         try:
-            w,h,x,y=studio.grid(self.clip,4096)
-            self.bedinfo.setText(f'Con límite 4096   ·   {x} × {y} cuadros\n{w*x} × {h*y} px   ·   {self.clip.data["cycles"]*len(self.clip.frames)/self.clip.data["fps"]:.2f} s')
+            info,smaller=studio.resolution(self.clip,8192)
+            self.bedinfo.setText('Límite 8192 · '+('Reducido' if smaller else 'Original')+'\n'+info)
         except ValueError as exc:self.bedinfo.setText(str(exc))
     def copy_command(self):
         try:QApplication.clipboard().setText(studio.command(self.clip.data))
@@ -443,6 +525,7 @@ class Editor(QMainWindow):
     def select(self,index):
         self.pause()
         self.picking=False
+        self.canvas.stroke=[]
         self.clip=self.clips[index] if 0<=index<len(self.clips) else None
         self.refresh()
         self.tab(self.page)
@@ -521,7 +604,15 @@ class Editor(QMainWindow):
         label(box,'Importar animación','title')
         label(box,Path(files[0]).name[:45],'dim')
         label(box,'Nombre')
-        name=QLineEdit('muerte' if not self.clips else 'animacion_'+str(len(self.clips)+1))
+        try:stem=studio.slug(Path(files[0]).stem[:48])
+        except ValueError:stem='animacion'
+        existing={item.data['name'] for item in self.clips}
+        suggested=stem
+        k=2
+        while suggested in existing:
+            suggested=f'{stem}_{k}'
+            k+=1
+        name=QLineEdit(suggested)
         box.addWidget(name)
         label(box,'Fotogramas por segundo')
         fps=combo(box,([] if png else ['Original'])+['20','10','15','24','30','60'])
@@ -569,11 +660,15 @@ class Editor(QMainWindow):
         if not self.clip:return
         if self.timer.isActive():self.pause()
         else:
+            if self.clip.index==len(self.clip.frames)-1:self.seek(0)
             self.play.setText('Ⅱ   Pausar')
             self.timer.start(max(1,round(1000/self.clip.data['fps'])))
-    def advance(self):self.seek((self.clip.index+1)%len(self.clip.frames))
+    def advance(self):
+        if self.clip.index+1>=len(self.clip.frames) and not self.loop.isChecked():return self.pause()
+        self.seek((self.clip.index+1)%len(self.clip.frames))
     def seek(self,pos):
         if not self.clip:return
+        self.canvas.stroke=[]
         self.clip.index=min(len(self.clip.frames)-1,max(0,pos))
         self.slider.blockSignals(True)
         self.slider.setValue(self.clip.index)
@@ -584,7 +679,7 @@ class Editor(QMainWindow):
         for j,b in enumerate(self.views):b.setChecked(i==j)
         self.draw()
         c=self.clip
-        if c and self.pending and (c.data['mode']=='Color' or c.data['marks'].get(c.index)):self.preview()
+        if c and self.pending and (c.data['mode']=='Color' or c.mask or (c.data['mode']=='Lazo fijo' and c.data['marks']) or c.data['marks'].get(c.index)):self.preview()
     def draw(self):
         c=self.clip
         self.strip.update()
@@ -599,7 +694,10 @@ class Editor(QMainWindow):
         sec=idx/c.data['fps']
         self.clock.setText(f'{int(sec//60):02}:{sec%60:06.3f}')
         self.indexlabel.setText(f'{idx+1} / {len(c.frames)}   ·   {c.data["fps"]:g} FPS')
-        with Image.open(c.frames[idx]) as file:orig=file.convert('RGBA')
+        cache=getattr(self,'original',None)
+        if not cache or cache[0]!=c.frames[idx]:
+            with Image.open(c.frames[idx]) as file:self.original=(c.frames[idx],file.convert('RGBA'))
+        orig=self.original[1]
         ready=c.data['mode']=='Original' or bool(c.result)
         sample=c.preview is not None and c.preview[0]==idx
         self.pending=self.view!=0 and not (ready or sample)
@@ -610,7 +708,7 @@ class Editor(QMainWindow):
             elif sample:im=c.preview[1]
             if self.view==1:im=Image.composite(Image.blend(orig,Image.new('RGBA',im.size,'#04ffb3'),.48),orig,im.getchannel('A'))
             if self.view==3:im=im.getchannel('A').convert('RGBA')
-        msg='Mostrando original · Marca el objeto y pulsa F5' if self.pending else 'Listo para exportar' if ready else 'Prueba de un cuadro' if sample else 'Clic en el fondo' if c.data['mode']=='Color' else 'Clic para incluir  ·  Derecho para excluir'
+        msg='Mostrando original · Marca el objeto y pulsa F5' if self.pending else 'Listo para exportar' if ready else 'Prueba de un cuadro' if sample else 'Clic para añadir un tono' if c.data['mode']=='Color' else 'Arrastra para incluir  ·  Derecho para excluir'
         self.note.setText(f'  {im.width} × {im.height}   /   {msg}')
         self.canvas.image=pix(im)
         self.canvas.update()
@@ -626,24 +724,41 @@ class Editor(QMainWindow):
         self.pause()
         self.picking=True
         self.set_view(0)
-        self.note.setText('Selecciona un píxel del fondo.')
-    def choose_color(self):
-        color=QColorDialog.getColor(QColor(*self.clip.data['color']),self)
+        self.note.setText('Cuentagotas  ·  '+self.clip.data['action']+'  ·  Selecciona un píxel')
+    def change_palette(self):
+        self.invalidate()
+        self.tab(1)
+        if self.clip.data['mode']=='Color':self.set_view(2)
+    def flip_color(self,j):
+        rule=self.clip.data['palette'][j]
+        rule[0]='Quitar' if rule[0]=='Conservar' else 'Conservar'
+        self.change_palette()
+    def remove_color(self,j):
+        self.clip.data['palette'].pop(j)
+        self.change_palette()
+    def choose_color(self,j=None):
+        d=self.clip.data
+        initial=d['palette'][j][1] if j is not None and j>=0 else d['color']
+        color=QColorDialog.getColor(QColor(*initial),self)
         if color.isValid():
-            self.clip.data['color']=list(color.getRgb()[:3])
-            self.invalidate()
-            self.tab(1)
-    def mark(self,x,y,pos):
+            rgb=list(color.getRgb()[:3])
+            if j is None:d['palette'].append([d['action'],rgb])
+            elif j==-1:d['color']=rgb
+            else:d['palette'][j][1]=rgb
+            self.change_palette()
+    def mark(self,x,y,pos,polygon=None):
         self.pause()
         c=self.clip
         if self.picking or c.data['mode']=='Color':
-            with Image.open(c.frames[c.index]) as im:c.data['color']=list(im.convert('RGB').getpixel((x,y)))
+            with Image.open(c.frames[c.index]) as im:rgb=list(im.convert('RGB').getpixel((x,y)))
             self.picking=False
-            self.invalidate()
-            self.tab(self.page)
-            if c.data['mode']=='Color':self.set_view(2)
-        elif c.data['mode']=='SAM 2':
-            c.data['marks'].setdefault(c.index,[]).append([getattr(c,'obj',1),x,y,pos])
+            rule=[c.data['action'],rgb]
+            if rule not in c.data['palette']:c.data['palette'].append(rule)
+            self.change_palette()
+        elif c.data['mode'] in ('SAM 2','Lazo fijo'):
+            mark=[getattr(c,'obj',1),x,y,pos]
+            if polygon:mark.append(polygon)
+            c.data['marks'].setdefault(c.index,[]).append(mark)
             c.mask=False
             self.invalidate()
     def undo(self,allmarks):
@@ -660,7 +775,22 @@ class Editor(QMainWindow):
         d=c.data
         if c.result or d['mode']=='Original':return self.set_view(self.view or 2)
         marks=d['marks'].get(c.index,[])
-        if d['mode']=='SAM 2' and not any(p[3] for p in marks):return self.error('Marca primero el objeto en este cuadro con clic izquierdo.')
+        if d['mode']=='SAM 2' and c.mask and (c.path/'masks'/f'{c.index:06d}.png').is_file():
+            index=c.index
+            def render_cached():
+                with tempfile.TemporaryDirectory() as folder:
+                    root=Path(folder)
+                    shutil.copyfile(c.path/'masks'/f'{index:06d}.png',root/'000000.png')
+                    engine.render([c.frames[index]],root,root/'out',d,self.cancel,self.report)
+                    with Image.open(root/'out'/'000000.png') as image:return image.convert('RGBA')
+            def cached_ready(image):
+                c.preview=(index,image)
+                self.set_view(self.view or 1)
+            return self.job(render_cached,cached_ready)
+        if d['mode']=='Lazo fijo' and not marks and d['marks']:
+            keys=sorted(d['marks'])
+            marks=d['marks'][max((i for i in keys if i<=c.index),default=keys[0])]
+        if d['mode'] in ('SAM 2','Lazo fijo') and not any(p[3] for p in marks):return self.error('Marca primero el objeto en este cuadro con clic izquierdo.')
         def done(im):
             c.preview=(c.index,im)
             self.set_view(self.view or 1)
@@ -677,6 +807,7 @@ class Editor(QMainWindow):
             if reuse and not c.mask:return self.error('Primero procesa el seguimiento en esta sesión.')
         def work():
             masks=c.path/'masks'
+            if d['mode']=='Lazo fijo':engine.manual_masks(c.frames,d['marks'],masks,self.cancel,self.report)
             if d['mode']=='SAM 2' and not reuse:
                 c.mask=False
                 engine.sam_masks(c.frames,d['marks'],masks,d['model'],d['device'],self.cancel,self.report)
@@ -707,16 +838,27 @@ class Editor(QMainWindow):
         formats=['Bedrock','PNG','GIF','WebM','Spritesheet','Minecraft']
         fmt=combo(box,['Minecraft Bedrock  ·  HUD + .mcpack','PNG  ·  Secuencia','GIF  ·  Animación','WebM  ·  VP9 alfa','Spritesheet  ·  PNG + JSON','Minecraft Java  ·  PNG + .mcmeta'])
         scope=combo(box,['Solo muerte  ·  muerte.png','Animación seleccionada','Todo el proyecto'])
-        if self.clip.data['name']!='muerte':scope.setCurrentIndex(1)
+        scope.setCurrentIndex(1)
         label(box,'Límite de textura por lado (px)','dim')
         limit=combo(box,['2048','4096','8192','16384'])
-        limit.setCurrentIndex(1)
+        limit.setCurrentIndex(2)
         hint=label(box,'','dim',True)
         def info(*_):
             i=fmt.currentIndex()
             scope.setEnabled(i==0)
             limit.setEnabled(i in (0,4,5))
             hint.setText(['El nombre de salida identifica el paquete. Cada animación conserva su propia textura y comando. Solo muerte usa el clip activo con el activador original.','Un PNG por cuadro, numerado en orden.','GIF utiliza transparencia binaria.','Video sin audio con transparencia.','Configura las columnas en Bedrock. El atlas se divide en páginas si hace falta.','Tira vertical cuadrada. Minecraft admite hasta 20 cuadros por segundo.'][i])
+            if i==0:
+                chosen=self.clips if scope.currentIndex()==2 else [self.clip]
+                try:
+                    reports=[studio.resolution(c,int(limit.currentText())) for c in chosen]
+                    details='\n'.join(t for t,_ in reports[:3])
+                    if len(reports)>3:details+=f'\n+ {len(reports)-3} más'
+                    if any(reduced for _,reduced in reports):details+='\nSe reducirá la resolución para caber en el atlas.'
+                    hint.setText(details)
+                except ValueError as e:hint.setText(str(e))
+        scope.currentIndexChanged.connect(info)
+        limit.currentIndexChanged.connect(info)
         fmt.currentIndexChanged.connect(info)
         info()
         button(box,'Elegir carpeta y exportar…',dlg.accept,'primary')
@@ -730,6 +872,9 @@ class Editor(QMainWindow):
             elif scope.currentIndex()==2:clips=list(self.clips)
         try:
             for c in clips:c.output
+            if kind=='Bedrock':
+                reductions=[text for text,small in (studio.resolution(c,int(limit.currentText())) for c in clips) if small]
+                if reductions and not self.ask('Se reducirá la resolución. Puedes reducir los FPS al importar o subir el límite. Máximo 64 megapíxeles por atlas.\n\n'+'\n'.join(reductions[:4])+'\n¿Exportar así?'):return
         except ValueError as e:return self.error(e)
         if kind=='Minecraft' and self.clip.data['fps']>20 and not self.ask('Se reproducirá más lento a 20 FPS. ¿Continuar?'):return
         parent=QFileDialog.getExistingDirectory(self,'Destino')

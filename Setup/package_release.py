@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 DIST=ROOT/"dist"
 DIST.mkdir(exist_ok=True)
-VERSION="2.0.0"
+VERSION="2.1.0"
 name=f"FrameForge-Studio-{VERSION}-Windows.zip"
 asset=DIST/name
 files=["studio.py","title.json","NOTES.txt","app.py","engine.py","updater.py","updates.json","FrameForge.ico","LEEME.txt","Instalar.bat","Iniciar.bat",
