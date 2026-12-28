@@ -1,0 +1,16 @@
+FRAMEFORGE STUDIO 1.2.0
+Windows 10/11 x64
+
+INSTALACIÓN
+Si descargaste el EXE, ábrelo. Si descargaste el ZIP de compatibilidad, extrae TODO el ZIP y ejecuta Instalar.bat.
+Elige CPU + SAM 2 (sin NVIDIA ni CUDA), NVIDIA + SAM 2 (requiere GPU/driver compatible), o Color (sin IA; rápido en fondos uniformes).
+La instalación descarga Python 3.11 si falta y componentes desde sus sitios oficiales. SAM 2 necesita internet al utilizar un modelo nuevo.
+En la app pulsa "Instalar / cambiar motor..." para cambiar dependencias. También puedes cambiar el dispositivo en el menú: CPU o NVIDIA. Color no descarga más dependencias y no borra paquetes previamente instalados.
+SAM 2 Tiny es recomendable en CPU. La IA puede tardar mucho con videos largos. No se garantiza que conserve todo el objeto. Color + partículas ayuda con fondos uniformes.
+
+USO
+Importa el video, define FPS/resolución, selecciona SAM 2 o Color, marca con clic izquierdo lo que conservas y derecho lo que excluyes. Procesa, previsualiza y exporta a PNG, GIF, WebM, atlas o Minecraft. Exporta antes de cerrar; los proyectos de trabajo son temporales.
+GIF solo tiene transparencia binaria; WebM no incluye audio; Minecraft requiere fotogramas cuadrados y máximo 20 FPS efectivos.
+
+ACTUALIZACIONES
+Consulta el manifiesto de JosueTwT/FrameForge-Studio. Se verifica SHA-256 del paquete ZIP antes de instalarlo. No se envían tus videos a ningún servidor.
