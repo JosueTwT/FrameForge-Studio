@@ -1,0 +1,22 @@
+PUBLICAR FRAMEFORGE STUDIO 1.1.0 — CUENTA JosueTwT
+
+REPOSITORIO
+1. Crea un repositorio público llamado FrameForge-Studio en https://github.com/new
+2. Extrae FrameForge-Studio-1.1.0-Repository-Upload.zip y sube TODO su contenido al nivel raíz.
+3. Los archivos app.py, engine.py, updater.py, updates.json, update-manifest.json y la carpeta Instalador deben quedar en la raíz.
+4. No subas .venv, __pycache__, videos ni modelos.
+5. La URL del manifiesto ya está configurada para https://raw.githubusercontent.com/JosueTwT/FrameForge-Studio/main/update-manifest.json.
+
+PRIMER RELEASE
+1. Abre Releases > Create a new release.
+2. Tag: v1.1.0
+3. Título: FrameForge Studio 1.1.0
+4. Adjunta FrameForge-Studio-1.1.0-Windows-JosueTwT-FINAL.zip.
+5. Publica el release.
+
+ACTUALIZACIONES
+El cliente consulta https://raw.githubusercontent.com/JosueTwT/FrameForge-Studio/main/update-manifest.json.
+El manifiesto inicial apunta a:
+https://github.com/JosueTwT/FrameForge-Studio/releases/download/v1.1.0/FrameForge-Studio-1.1.0-Windows-JosueTwT-FINAL.zip
+
+Para una futura versión, actualiza update-manifest.json en main con la nueva versión, URL del ZIP de GitHub Release y notas. El ZIP de actualización debe contener una carpeta FrameForge/ con Instalador/install.ps1. No incluyas .venv ni modelos.
