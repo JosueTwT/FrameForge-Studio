@@ -1,4 +1,4 @@
-﻿#define AppVersion "1.3.0"
+#define AppVersion "1.4.0"
 [Setup]
 AppId=FrameForgeStudio.JosueTwT
 AppName=FrameForge Studio
@@ -62,12 +62,12 @@ var
   Previous: String;
 begin
   MotorPage := CreateInputOptionPage(wpSelectDir, 'Motor de procesamiento',
-    'Elige cÃ³mo procesar los videos',
-    'La elecciÃ³n se puede cambiar desde FrameForge. La instalaciÃ³n descarga los componentes necesarios. CPU es compatible con Intel y AMD sin CUDA.',
+    'Elige cómo procesar los videos',
+    'La elección se puede cambiar desde FrameForge. La instalación descarga los componentes necesarios. CPU es compatible con Intel y AMD sin CUDA.',
     True, False);
-  MotorPage.Add('CPU + SAM 2 â€” IA para cualquier objeto, sin CUDA');
-  MotorPage.Add('NVIDIA + SAM 2 â€” GPU compatible; tambiÃ©n admite CPU');
-  MotorPage.Add('Ligero (Color) â€” fondos uniformes, sin IA ni CUDA');
+  MotorPage.Add('CPU + SAM 2 — IA para cualquier objeto, sin CUDA');
+  MotorPage.Add('NVIDIA + SAM 2 — GPU compatible; también admite CPU');
+  MotorPage.Add('Ligero (Color) — fondos uniformes, sin IA ni CUDA');
   MotorPage.SelectedValueIndex := 0;
   Previous := GetPreviousData('Motor', 'CPU');
   if Previous = 'GPU' then MotorPage.SelectedValueIndex := 1;
@@ -95,17 +95,16 @@ begin
     CommandLine := '-NoProfile -ExecutionPolicy Bypass -File "' +
       ExpandConstant('{app}\Instalador\install-core.ps1') +
       '" -Mode ' + Motor + ' -ManagedBySetup -TargetDir "' + ExpandConstant('{app}') + '"';
-    InstallProgress.SetText('Instalando el motor ' + Motor + 'â€¦', 'Puede tardar varios minutos. Consulta los mensajes de la consola.');
+    InstallProgress.SetText('Instalando el motor ' + Motor + '…', 'Puede tardar varios minutos. Consulta los mensajes de la consola.');
     InstallProgress.Show;
     try
       if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
          CommandLine, ExpandConstant('{app}'), SW_SHOW, ewWaitUntilTerminated, Code) then
         RaiseException('No pudo iniciarse el instalador de dependencias.');
       if Code <> 0 then
-        RaiseException('No se completÃ³ la instalaciÃ³n de dependencias. Ejecuta Setup de nuevo.');
+        RaiseException('No se completó la instalación de dependencias. Ejecuta Setup de nuevo.');
     finally
       InstallProgress.Hide;
     end;
   end;
 end;
-

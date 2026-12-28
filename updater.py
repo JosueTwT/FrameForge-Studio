@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 
 ROOT=Path(__file__).resolve().parent
-VERSION="1.3.0"
+VERSION="1.4.0"
 MANIFEST="https://raw.githubusercontent.com/JosueTwT/FrameForge-Studio/main/update-manifest.json"
 RELEASES="https://github.com/JosueTwT/FrameForge-Studio/releases"
 PREFIX=RELEASES+"/download/"
@@ -20,7 +20,7 @@ def check():
     if cfg.exists() and json.loads(cfg.read_text(encoding="utf-8-sig")).get("manifest_url")!=MANIFEST:
         raise ValueError("La configuración del canal oficial no coincide.")
     req=urllib.request.Request(MANIFEST,headers={"User-Agent":"FrameForge/"+VERSION,"Cache-Control":"no-cache"})
-    with urllib.request.urlopen(req,timeout=20) as r:
+    with urllib.request.urlopen(req,timeout=8) as r:
         data=json.loads(r.read(65536))
     latest=str(data.get("version",""))
     available=_parts(latest)>_parts(VERSION)
@@ -69,3 +69,21 @@ def launch(source,change=False):
     args=["powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-STA","-File",str(script),"-TargetDir",str(ROOT),"-WaitForPid",str(os.getpid())]
     args+=["-ChangeMode"] if change else ["-QuietUpdate"]
     subprocess.Popen(args,cwd=str(source),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+
+PREFS=Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir())/"FrameForge"/"updates-user.json"
+
+def should_notify(info, automatic=True):
+    if not info["available"]: return False
+    if not automatic: return True
+    try:
+        prefs=json.loads(PREFS.read_text(encoding="utf-8"))
+        return not isinstance(prefs,dict) or prefs.get("skip")!=info["latest"]
+    except (ValueError,OSError):
+        return True
+
+def save_skip(version):
+    if version: _parts(version)
+    PREFS.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=PREFS.parent,mode="w",encoding="utf-8",delete=False) as f:
+        json.dump({"skip":version},f)
+    Path(f.name).replace(PREFS)

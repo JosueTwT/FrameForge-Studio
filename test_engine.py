@@ -32,5 +32,10 @@ def main():
         with Image.open(base/"decoded.png") as im: assert im.convert("RGBA").getpixel((0,0))[3]==0
         with Image.open(base/"Minecraft"/"textura.png") as im: assert im.size==(64,320)
         assert len(json.loads((base/"Spritesheet"/"atlas.json").read_text())["frames"])==5
+        odd=base/"odd.png"
+        Image.new("RGBA",(30,16),"red").save(odd)
+        engine.export_frames([odd],base/"Square","Minecraft",10,1,64,cancel,lambda *_:None)
+        with Image.open(base/"Square"/"textura.png") as im:
+            assert im.size==(30,30) and im.getpixel((0,0))[3]==0 and im.getpixel((0,7))[3]==255
         print("OK: extraction, RGB keying, and five export formats; GIF/WebM alpha verified.")
 if __name__=="__main__":main()

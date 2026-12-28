@@ -6,11 +6,18 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parent
+LABELS = {"tiny":"Tiny (rápido)", "small":"Small", "base+":"Base+", "large":"Large"}
+def model_id(label):
+    key=str(label).strip().lower().partition(" ")[0]
+    if key not in LABELS:
+        raise ValueError("Elige un modelo SAM 2 válido en Objeto.")
+    return key
+
 MODELS = {
-    "Tiny (rápido)": ("sam2.1_hiera_tiny.pt", "configs/sam2.1/sam2.1_hiera_t.yaml"),
-    "Small": ("sam2.1_hiera_small.pt", "configs/sam2.1/sam2.1_hiera_s.yaml"),
-    "Base+": ("sam2.1_hiera_base_plus.pt", "configs/sam2.1/sam2.1_hiera_b+.yaml"),
-    "Large": ("sam2.1_hiera_large.pt", "configs/sam2.1/sam2.1_hiera_l.yaml"),
+    "tiny": ("sam2.1_hiera_tiny.pt", "configs/sam2.1/sam2.1_hiera_t.yaml"),
+    "small": ("sam2.1_hiera_small.pt", "configs/sam2.1/sam2.1_hiera_s.yaml"),
+    "base+": ("sam2.1_hiera_base_plus.pt", "configs/sam2.1/sam2.1_hiera_b+.yaml"),
+    "large": ("sam2.1_hiera_large.pt", "configs/sam2.1/sam2.1_hiera_l.yaml"),
 }
 class Cancelled(Exception): pass
 
@@ -64,7 +71,7 @@ def extract(path, folder, fps, max_width, cancel, report):
     return frames
 
 def checkpoint(model, cancel, report):
-    filename, config = MODELS[model]
+    filename, config = MODELS[model_id(model)]
     destination = ROOT / "models" / filename
     destination.parent.mkdir(exist_ok=True)
     if not destination.exists():
@@ -92,11 +99,11 @@ def sam_masks(frames, prompts, maskdir, model, device, cancel, report):
         import torch
         from sam2.build_sam import build_sam2_video_predictor
     except ImportError as exc:
-        raise RuntimeError("SAM 2 no está instalado. Ejecuta Instalar.bat y selecciona GPU o CPU; también puedes usar el método Color.") from exc
+        raise RuntimeError("SAM 2 no está instalado. En Objeto, pulsa Cambiar motor y selecciona CPU o NVIDIA. También puedes usar Color.") from exc
     import contextlib, tempfile
     if not prompts or not any(p[3] for group in prompts.values() for p in group):
         raise ValueError("Marca al menos un punto verde dentro del objeto.")
-    if device == "Automático": device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device.lower().startswith("auto"): device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA no está disponible. Usa CPU o instala PyTorch con CUDA.")
     ckpt, cfg = checkpoint(model,cancel,report)
@@ -160,17 +167,17 @@ def render(frames, masks, out, settings, cancel, report):
             alpha = Image.fromarray(color_alpha(rgb,settings["color"],settings["threshold"],settings["softness"]))
         else:
             alpha = Image.open(masks/f"{i:06d}.png").convert("L")
-            grow = settings["grow"]
-            if grow>0: alpha=alpha.filter(ImageFilter.MaxFilter(2*grow+1))
-            elif grow<0: alpha=alpha.filter(ImageFilter.MinFilter(1-2*grow))
-            if settings["feather"]: alpha=alpha.filter(ImageFilter.GaussianBlur(settings["feather"]))
-            if settings["particles"] != "No":
-                extras = color_alpha(rgb,settings["color"],settings["threshold"],settings["softness"])
-                if settings["particles"]=="Cerca":
-                    r=settings["radius"]
-                    near=np.asarray(alpha.filter(ImageFilter.MaxFilter(2*r+1)))>0 if r else np.asarray(alpha)>0
-                    extras=np.where(near,extras,0)
-                alpha=Image.fromarray(np.maximum(np.asarray(alpha),extras).astype(np.uint8))
+        grow = settings["grow"]
+        if grow>0: alpha=alpha.filter(ImageFilter.MaxFilter(2*grow+1))
+        elif grow<0: alpha=alpha.filter(ImageFilter.MinFilter(1-2*grow))
+        if settings["feather"]: alpha=alpha.filter(ImageFilter.GaussianBlur(settings["feather"]))
+        if mode=="SAM 2" and settings["particles"] != "No":
+            extras = color_alpha(rgb,settings["color"],settings["threshold"],settings["softness"])
+            if settings["particles"]=="Cerca":
+                r=settings["radius"]
+                near=np.asarray(alpha.filter(ImageFilter.MaxFilter(2*r+1)))>0 if r else np.asarray(alpha)>0
+                extras=np.where(near,extras,0)
+            alpha=Image.fromarray(np.maximum(np.asarray(alpha),extras).astype(np.uint8))
         im.putalpha(alpha)
         im.save(out/f"{i:06d}.png")
         report((i+1)*100/len(frames),f"Componiendo: {i+1}/{len(frames)}")
@@ -193,7 +200,7 @@ def export_frames(frames, dest, kind, fps, columns, limit, cancel, report):
     elif kind in ("Spritesheet","Minecraft"):
         with Image.open(frames[0]) as a: w,h=a.size
         if kind=="Minecraft":
-            if w!=h: raise ValueError("La textura animada de Minecraft necesita fotogramas cuadrados.")
+            w=h=max(w,h)
             if h*len(frames)>limit or w>limit:
                 raise ValueError("La textura vertical supera el límite. Reduce FPS/resolución o usa spritesheets paginadas.")
             sheet=Image.new("RGBA",(w,h*len(frames)))
@@ -201,7 +208,7 @@ def export_frames(frames, dest, kind, fps, columns, limit, cancel, report):
             # Minecraft ticks are 20/s; distribute rounding at <=20 fps.
             for i,f in enumerate(frames):
                 check(cancel)
-                with Image.open(f) as a: sheet.paste(a,(0,i*h))
+                with Image.open(f) as a: sheet.paste(a,((w-a.width)//2,i*h+(h-a.height)//2))
                 duration=max(1,round((i+1)*20/fps)-round(i*20/fps))
                 timeline.append({"index":i,"time":duration})
             sheet.save(dest/"textura.png")

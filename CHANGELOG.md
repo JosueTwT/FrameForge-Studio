@@ -1,4 +1,10 @@
 # Cambios
+## 1.4.0
+- Avisos al iniciar con instalación voluntaria, recordatorio y opción de saltar una versión.
+- Corrección de Tiny, compatibilidad con etiquetas antiguas y validación de texto al empaquetar.
+- Miniaturas, vistas persistentes, revisión individual y controles de exportación.
+- Margen transparente para Minecraft y filtros de borde en modo Color.
+
 ## 1.3.0
 - Pestañas, vista previa con F5, selección en verde, máscara y transparencia.
 - Registro sin consola y protección frente a vistas obsoletas.

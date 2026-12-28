@@ -18,11 +18,16 @@ function Start-Core($mode,$target) {
   $out=Join-Path $env:TEMP ('FrameForge-'+[Guid]::NewGuid()+'.log')
   $err=$out+'.err'
   $p=Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+  $null=$p.Handle
   return @{Process=$p;Out=$out;Err=$err}
 }
 if ($QuietUpdate) {
   $j=Start-Core 'Update' $TargetDir; $j.Process.WaitForExit()
   if ($j.Process.ExitCode -ne 0) { [Windows.Forms.MessageBox]::Show("No se pudo actualizar. Registro: "+$j.Err,'FrameForge') | Out-Null }
+  else {
+    $exe=Join-Path $TargetDir '.venv\Scripts\pythonw.exe'
+    Start-Process -FilePath $exe -WorkingDirectory $TargetDir -ArgumentList ('"'+(Join-Path $TargetDir 'app.py')+'"')
+  }
   exit $j.Process.ExitCode
 }
 $form=New-Object Windows.Forms.Form
@@ -33,7 +38,7 @@ $form.Font=New-Object Drawing.Font('Segoe UI',10)
 function Label($text,$x,$y,$w,$h) {
   $l=New-Object Windows.Forms.Label; $l.Text=$text; $l.Location=New-Object Drawing.Point($x,$y); $l.Size=New-Object Drawing.Size($w,$h); $form.Controls.Add($l); return $l
 }
-$brand=Label 'FrameForge Studio 1.3.0' 24 18 620 42
+$brand=Label 'FrameForge Studio 1.4.0' 24 18 620 42
 $brand.Font=New-Object Drawing.Font('Segoe UI',22,[Drawing.FontStyle]::Bold); $brand.ForeColor=[Drawing.Color]::Aquamarine
 $null=Label 'Selecciona un motor. Podrás cambiarlo más adelante desde el programa.' 27 64 620 34
 $null=Label 'Carpeta de instalación' 27 102 620 24
