@@ -1,0 +1,60 @@
+FRAMEFORGE STUDIO 1.1.0 — WINDOWS
+=================================
+
+FrameForge Studio es una herramienta local para extraer fotogramas de videos,
+seleccionar objetos con SAM 2 o quitar fondos por color, y exportar secuencias
+transparentes para edición y Minecraft.
+
+INSTALACIÓN PARA COMPARTIR
+1. Extrae el ZIP completo.
+2. Abre la carpeta FrameForge y ejecuta Instalar.bat.
+3. Elige una carpeta y un motor:
+   - CPU + SAM 2: laptops sin NVIDIA (más lento).
+   - GPU NVIDIA + SAM 2: equipos con GPU y controlador compatibles.
+   - Solo Color: instalación ligera, sin descargar modelos de IA.
+4. El instalador prepara un entorno privado para FrameForge y crea accesos
+directos en el escritorio y el menú Inicio. No modifica tu instalación global
+de Python si ya tienes Python 3.11.
+5. Abre FrameForge Studio desde el acceso directo.
+
+REQUISITOS
+- Windows 10/11 de 64 bits.
+- Conexión a Internet durante la instalación de dependencias/modelos.
+- Python 3.11 de 64 bits. Si no se encuentra, el instalador intenta instalarlo
+  para el usuario actual.
+- Para SAM 2: espacio libre adicional para PyTorch y el modelo seleccionado.
+
+ACTUALIZACIONES
+El botón “Buscar actualizaciones” está integrado. Para activar el canal público,
+publica un manifiesto JSON y configura updates.json con su URL. El manifiesto
+usa este formato:
+{
+  "version": "1.1.1",
+  "package_url": "https://.../FrameForge-Update.zip",
+  "notes": "Mejoras y correcciones."
+}
+El ZIP de actualización debe contener la carpeta FrameForge con el instalador
+en FrameForge/Instalador/install.ps1. El actualizador descarga el paquete,
+solicita cerrar la aplicación y aplica la actualización conservando .venv.
+Hasta que el proyecto tenga un repositorio y un manifiesto publicados, el
+comprobador informa que el canal aún no está configurado.
+
+DESINSTALAR
+En la carpeta de instalación ejecuta Desinstalar.bat. También puedes borrar
+la carpeta de instalación después de cerrar FrameForge.
+
+PRIVACIDAD
+Los videos se procesan localmente. La aplicación no sube videos a un servidor.
+Durante la instalación se descargan componentes de terceros desde sus fuentes.
+
+NOTAS TÉCNICAS
+- FFmpeg se obtiene mediante imageio-ffmpeg.
+- SAM 2 y PyTorch se instalan solo si se elige CPU o GPU.
+- El primer uso de un modelo SAM 2 descarga sus pesos oficiales.
+- Para fondos uniformes, el modo Color evita descargar el modelo de IA.
+- El modo GIF usa transparencia de paleta (no semitransparencia completa).
+- WebM exporta VP9 con canal alfa y sin audio.
+
+LICENCIAS Y AVISOS
+FrameForge integra bibliotecas de terceros. Consulta las licencias de PyTorch,
+SAM 2, Pillow, NumPy, imageio-ffmpeg y FFmpeg en sus respectivos proyectos.
