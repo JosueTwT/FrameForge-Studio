@@ -15,7 +15,7 @@ $profile = Join-Path $TargetDir 'install-profile.json'
 if ($Mode -eq 'Update') {
   $existing=Join-Path $TargetDir '.venv\Scripts\python.exe'
   if (!(Test-Path -LiteralPath $existing)) {throw 'No se encontró Python. Usa el instalador completo.'}
-  & $existing -m pip install --disable-pip-version-check 'PySide6-Essentials==6.8.3'
+  & $existing -m pip install --disable-pip-version-check 'PySide6-Essentials==6.8.3' 'scipy==1.13.1' 'opencv-python-headless==4.11.0.86' 'psutil>=5.9,<8' 'numpy==1.26.4'
   if ($LASTEXITCODE -ne 0) {throw 'No se pudo instalar Qt. Revisa la conexión.'}
   & $existing -c "from PySide6 import QtWidgets,QtGui,QtCore"
   if ($LASTEXITCODE -ne 0) {throw 'No se pudo cargar Qt.'}
@@ -23,7 +23,7 @@ if ($Mode -eq 'Update') {
 if ($SourcePath -ne $TargetDir) {
   if ((Test-Path -LiteralPath $TargetDir) -and !(Test-Path -LiteralPath (Join-Path $TargetDir 'app.py')) -and @(Get-ChildItem -LiteralPath $TargetDir -Force).Count -gt 0) { throw 'Selecciona una carpeta vacía o una instalación existente de FrameForge.' }
   New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-  foreach ($name in @('studio.py','title.json','NOTES.txt','app.py','engine.py','updater.py','updates.json','FrameForge.ico','LEEME.txt','Instalar.bat','Iniciar.bat','Instalador')) {
+  foreach ($name in @('motors.py','studio.py','title.json','NOTES.txt','app.py','engine.py','updater.py','updates.json','FrameForge.ico','LEEME.txt','Instalar.bat','Iniciar.bat','Instalador')) {
     $item=Join-Path $SourcePath $name
     if (Test-Path -LiteralPath $item) { Copy-Item -LiteralPath $item -Destination $TargetDir -Recurse -Force }
   }
@@ -75,7 +75,7 @@ if ($Mode -ne 'Update') {
   }
   Say 'Instalando dependencias básicas...'
   Pip install --upgrade pip setuptools wheel
-  Pip install 'PySide6-Essentials==6.8.3' 'numpy==1.26.4' 'Pillow>=10.4,<13' 'imageio-ffmpeg>=0.5,<1'
+  Pip install 'PySide6-Essentials==6.8.3' 'scipy==1.13.1' 'opencv-python-headless==4.11.0.86' 'psutil>=5.9,<8' 'numpy==1.26.4' 'Pillow>=10.4,<13' 'imageio-ffmpeg>=0.5,<1'
   if ($Mode -eq 'CPU' -or $Mode -eq 'GPU') {
     Say "Instalando SAM 2 y PyTorch para $Mode..."
     if ($Mode -eq 'CPU') { Pip install 'torch==2.7.1+cpu' 'torchvision==0.22.1+cpu' --index-url 'https://download.pytorch.org/whl/cpu' }
@@ -87,7 +87,7 @@ if ($Mode -ne 'Update') {
   }
   @{mode=$Mode} | ConvertTo-Json | Set-Content -LiteralPath $profile -Encoding UTF8
 }
-& $vp -c "import PySide6.QtWidgets, PIL, numpy, imageio_ffmpeg; print('FrameForge OK')"
+& $vp -c "import PySide6.QtWidgets, PIL, numpy, scipy.ndimage, cv2, psutil, imageio_ffmpeg; print('FrameForge OK')"
 if ($LASTEXITCODE -ne 0) { throw 'La verificación de dependencias básicas falló.' }
 if (!$ManagedBySetup -and !(Test-Path -LiteralPath (Join-Path $TargetDir "unins000.exe"))) {
   $ws=New-Object -ComObject WScript.Shell
@@ -103,6 +103,10 @@ if (!$ManagedBySetup -and !(Test-Path -LiteralPath (Join-Path $TargetDir "unins0
     $sc.Description='FrameForge Studio'
     $sc.Save()
   }
+}
+if ($Mode -in @('CPU','GPU')) {
+  & $vp (Join-Path $TargetDir 'app.py') --models
+  if ($LASTEXITCODE -ne 0) { Say 'Puedes descargar modelos desde el editor.' }
 }
 Say 'Instalación finalizada.'
 exit 0

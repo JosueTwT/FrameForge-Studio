@@ -1,10 +1,8 @@
-FrameForge Studio 2.1.0
+FrameForge Studio 2.2.0 · Recorte y exportación
 
-• Nuevos clips al 100 % del HUD, centrados, sin el límite inicial de 256 px. El editor avisa si debe reducir la resolución.
-• Nombre basado en el archivo. La exportación usa la animación activa por defecto.
-• Un ciclo por título. Al terminar se oculta y elimina el control del HUD. El bucle del visor es opcional.
-• Lazo libre para SAM 2 y recorte fijo sin IA. Usa el botón derecho para restar.
-• Paleta con cuentagotas, muestras editables y reglas para conservar o quitar colores.
-• Conservación del canal alfa original y reutilización de máscaras en la vista previa.
-
-En proyectos anteriores, usa Bedrock > Restablecer HUD y vuelve a exportar desde los originales. Un paquete ya reducido no recupera los detalles perdidos.
+• Rápido sigue regiones de color desde puntos o trazos sin cargar SAM 2. Automático elige según perfil, modelos locales y memoria disponible.
+• Color permite tomar varias muestras al arrastrar. Revisa los tonos en Colores y elige Conservar o Quitar.
+• Pulsa F1 para abrir la guía y F5 para comprobar un cuadro. El seguimiento ligero informa del avance y los cuadros por segundo.
+• En Exportar puedes ajustar al límite, conservar el 100 % de la resolución importada o crear varias páginas PNG para spritesheets. Verás las dimensiones antes de guardar.
+• Los perfiles CPU y NVIDIA permiten descargar modelos durante la instalación o desde el editor. EdgeTAM, XMem y la aceleración OpenCL de Rápido son experimentales.
+• Las texturas enormes pueden superar lo que acepta el juego. Guarda el proyecto antes de actualizar. La instalación de dependencias necesita internet.

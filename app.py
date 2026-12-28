@@ -13,7 +13,7 @@ if sys.stdout is None: sys.stdout=stream
 if sys.stderr is None: sys.stderr=stream
 import json,threading,queue,traceback,shutil,importlib.util,re,time
 from PIL import Image
-import engine,studio,updater
+import engine,studio,updater,motors
 try:
     from PySide6.QtCore import *
     from PySide6.QtGui import *
@@ -146,7 +146,7 @@ class Canvas(QWidget):
             p.fillRect(r,QBrush(self.tile))
             p.setRenderHint(QPainter.SmoothPixmapTransform,True)
             p.drawPixmap(r,self.image)
-            if self.win.clip.data['mode'] in ('SAM 2','Lazo fijo') and (self.win.view==0 or self.win.pending or self.stroke):
+            if self.win.clip.data['mode'] in motors.TRACK|{'Lazo fijo','Color'} and (self.win.view==0 or self.win.pending or self.stroke):
                 def at(x,y):
                     return QPointF(r.x()+x*r.width()/self.image.width(),r.y()+y*r.height()/self.image.height())
                 def polygon(points,positive):
@@ -155,15 +155,19 @@ class Canvas(QWidget):
                     ink.setAlpha(48)
                     p.setBrush(ink)
                     p.drawPolygon(QPolygonF([at(x,y) for x,y in points]))
-                for mark in self.win.clip.data['marks'].get(self.win.clip.index,[]):
+                def line(points,positive):
+                    p.setPen(QPen(QColor('#59ffd5' if positive else '#ff6088'),4))
+                    p.drawPolyline(QPolygonF([at(x,y) for x,y in points]))
+                for mark in (self.win.clip.data['marks'].get(self.win.clip.index,[]) if self.win.clip.data['mode']!='Color' else []):
                     obj,x,y,pos=mark[:4]
+                    if len(mark)>5:line(mark[4],pos);continue
                     if len(mark)>4:polygon(mark[4],pos);continue
                     center=at(x,y)
                     p.setPen(QPen(QColor('#0b1017'),2))
                     p.setBrush(QColor('#64ffd3' if pos else '#ff557d'))
                     p.drawEllipse(center,7,7)
                     p.drawText(QRectF(center.x()-8,center.y()-8,16,16),Qt.AlignCenter,str(obj))
-                if self.stroke:polygon(self.stroke,self.include)
+                if self.stroke:(polygon if self.win.clip.data['tool']=='Lazo' else line)(self.stroke,self.include)
         p.end()
     def coords(self,e):
         at=e.position().toPoint() if hasattr(e,'position') else e.pos()
@@ -178,7 +182,7 @@ class Canvas(QWidget):
         if pt is None:return
         c=self.win.clip
         self.include=int(e.button()!=Qt.RightButton)
-        if not self.win.picking and c.data['mode'] in ('SAM 2','Lazo fijo') and c.data['tool']=='Lazo':
+        if not self.win.picking and c.data['mode'] in motors.TRACK|{'Lazo fijo','Color'} and c.data['tool']!='Puntos':
             self.stroke=[pt]
             self.update()
         else:self.win.mark(*pt,self.include)
@@ -193,7 +197,7 @@ class Canvas(QWidget):
         self.mouseMoveEvent(e)
         points=self.stroke
         self.stroke=[]
-        self.win.mark(*points[0],self.include,points if len(points)>=3 else None)
+        self.win.mark(*points[0],self.include,points if len(points)>=(3 if self.win.clip.data['tool']=='Lazo' else 2) else None)
         self.update()
 
 class Strip(QWidget):
@@ -233,7 +237,104 @@ class Strip(QWidget):
             self.win.seek(round((len(self.win.clip.frames)-1)*x/max(1,self.width()-4)))
     mouseMoveEvent=mousePressEvent
 
+def picker(parent=None):
+    dlg=QDialog(parent)
+    dlg.setWindowTitle('FrameForge  ·  Modelos opcionales')
+    dlg.setMinimumWidth(455)
+    box=layout(dlg,pad=22,gap=12)
+    label(box,'Modelos de seguimiento','mint')
+    label(box,'Rápido y Color ya funcionan sin descargas. Puedes elegir varios modelos ahora o volver después. Tiny es el más ligero de SAM 2.1.','dim',True)
+    checks={}
+    for key,title in motors.NAMES.items():
+        done=motors.ready(key)
+        w=QCheckBox(title+('    ·    Instalado' if done else ''))
+        w.setEnabled(not done)
+        checks[key]=w
+        box.addWidget(w)
+    label(box,'Las opciones Beta descargan y ejecutan código externo de los repositorios de EdgeTAM y XMem. Para usar IA instala el perfil CPU o NVIDIA.','dim',True)
+    if parent:button(box,'Cambiar instalación',lambda:dlg.done(2),'plain')
+    bar=row(box)
+    button(bar,'Más tarde',dlg.reject,'plain')
+    button(bar,'Descargar selección',dlg.accept,'mint')
+    answer=show_dialog(dlg)
+    if answer==2:return 'switch'
+    return [k for k,w in checks.items() if w.isChecked()] if answer else []
+
+def prepare_models(app):
+    app.setQuitOnLastWindowClosed(False)
+    keys=picker()
+    if not keys:return
+    progress=QProgressDialog('Preparando modelos…','Cancelar',0,100)
+    progress.setMinimumWidth(440)
+    progress.setAutoClose(False)
+    progress.setAutoReset(False)
+    stop=threading.Event()
+    progress.canceled.connect(stop.set)
+    def report(n,msg):
+        progress.setLabelText(msg)
+        progress.setValue(int(n))
+        app.processEvents()
+        engine.check(stop)
+    progress.show()
+    try:
+        for k in keys:
+            report(0,motors.NAMES[k])
+            motors.install(k,stop,report)
+    except Exception as exc:
+        if not stop.is_set():QMessageBox.warning(None,'Descarga opcional',str(exc))
+    finally:progress.close()
+
 class Editor(QMainWindow):
+    def memory(self):
+        free=motors.available_mb()
+        info=[]
+        try:
+            import psutil
+            info.append(f'CPU {psutil.cpu_percent():.0f} %')
+        except Exception:pass
+        if free:info.append(f'{free/1024:.1f} GB libres')
+        self.resources.setText('   ·   '.join(info))
+
+    def guide(self):
+        dlg=QDialog(self)
+        dlg.setWindowTitle('FrameForge  ·  Guía rápida')
+        dlg.resize(540,370)
+        box=layout(dlg,pad=22,gap=14)
+        pages={
+        '01    Importar y organizar':'Importa un video o una secuencia PNG. Usa un nombre distinto para cada animación. La tasa de importación decide cuántos cuadros se extraen. Los FPS de salida cambian la velocidad. Guarda el proyecto para continuar luego.',
+        '02    Seleccionar un objeto':'Elige Rápido. Arrastra por dentro del objeto con el botón izquierdo. Cruza los tonos que quieras incluir. El motor busca las zonas conectadas de color parecido. Prueba un umbral menor si invade el fondo. En SAM 2 el trazo se convierte en puntos guía. Usa el botón derecho para excluir zonas.',
+        '03    Revisar y seguir':'Comprueba la selección en un solo cuadro. Si se ve bien, pulsa Seguir objeto. Revisa el resultado en Transparencia. Si se pierde el objeto, añade una marca donde falla y repite. Para conservar partículas de un tono específico prueba Color y su paleta.',
+        '04    Elegir motor':'Rápido es útil con fondos contrastados. Color aplica una paleta a todos los cuadros. SAM 2 reconoce objetos complejos y puede tardar en CPU. EdgeTAM y XMem son experimentales. Descárgalos en Motores y descargas. Automático evita descargar modelos.',
+        '05    Exportar sin perder calidad':'Un atlas es una imagen con todos los cuadros en una cuadrícula. Original mantiene los píxeles aunque el archivo supere el límite elegido. Ajustar reduce las dimensiones solo si hace falta. Dividir genera varias páginas. El PNG conserva el alfa. Para Bedrock prueba primero Ajustar y comprueba el resultado en el dispositivo de destino.'}
+        pick=combo(box,list(pages))
+        body=label(box,next(iter(pages.values())),'',True)
+        body.setMinimumHeight(170)
+        pick.currentTextChanged.connect(lambda t:body.setText(pages[t]))
+        bar=row(box)
+        button(bar,'Siguiente',lambda:pick.setCurrentIndex((pick.currentIndex()+1)%pick.count()),'purple')
+        button(bar,'Entendido',dlg.accept,'plain')
+        show_dialog(dlg)
+
+    def models(self):
+        keys=picker(self)
+        if keys=='switch':return self.switch()
+        if not keys:return
+        if not importlib.util.find_spec('sam2'):return self.switch()
+        self.job(lambda:[motors.install(k,self.cancel,self.report) for k in keys],lambda _:self.status.setText('Modelos preparados'))
+
+    def resolve(self,c,preview):
+        d=dict(c.data,mode=motors.choose(c.data,self.profile,len(c.frames)))
+        key={'SAM 2':'sam-'+d['model'],'EdgeTAM':'edge','XMem':'xmem'}.get(d['mode'])
+        if key:
+            if d['device']=='opencl':d['device']='cpu'
+            if not importlib.util.find_spec('sam2'):
+                self.error('Selecciona Rápido o abre Motores y descargas → Cambiar instalación y elige CPU o NVIDIA.')
+                return
+            if not motors.ready(key) and not self.ask('Se descargará '+motors.NAMES[key]+('. Incluye código externo del proyecto.' if key in ('edge','xmem') else '.')+' ¿Continuar?'):return
+            warn=motors.warnings_for(d,1 if preview else len(c.frames))
+            if warn and not self.ask(warn):return
+        return d
+
     def __init__(self,startup=True):
         super().__init__()
         self.setWindowTitle('FrameForge Studio  •  '+updater.VERSION)
@@ -271,13 +372,14 @@ class Editor(QMainWindow):
         brand=label(head,'')
         brand.setPixmap(self.windowIcon().pixmap(37,37))
         label(head,'FrameForge','title')
-        label(head,'STUDIO   /   2.1','mint')
+        label(head,'STUDIO   /   2.2','mint')
         head.addSpacing(15)
         button(head,'Nuevo',self.new,'plain','Ctrl+N')
         button(head,'Abrir',self.open_project,'plain','Ctrl+O')
         button(head,'Guardar',self.save,'plain','Ctrl+S')
         button(head,'Guardar como…',lambda:self.save(True),'plain','Ctrl+Shift+S')
         head.addStretch()
+        button(head,'Guía  F1',self.guide,'plain','F1')
         self.updatebutton=button(head,'Actualizaciones',self.check,'plain')
         button(head,'Exportar  ↗',self.export,'primary','Ctrl+E')
         middle=row(shell,10)
@@ -295,7 +397,7 @@ class Editor(QMainWindow):
         self.items.currentRowChanged.connect(self.select)
         left.addWidget(self.items,1)
         button(left,'Quitar animación',self.remove,'plain')
-        button(left,'Motor  ·  '+self.profile,self.switch)
+        button(left,'Motores y descargas',self.models,'purple')
         center=layout(gap=6)
         middle.addLayout(center,1)
         toolbar=panel(center,row=True,pad=5)
@@ -345,6 +447,11 @@ class Editor(QMainWindow):
         self.status=label(bottom,'Listo   ·   Ctrl+I para importar   /   Ctrl+S para guardar','dim')
         self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         bottom.setStretch(0,1)
+        self.resources=label(bottom,'','dim')
+        self.monitor=QTimer(self)
+        self.monitor.timeout.connect(self.memory)
+        self.monitor.start(3000)
+        self.memory()
         self.progress=QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedWidth(180)
@@ -367,7 +474,7 @@ class Editor(QMainWindow):
             return
         d=c.data
         c.last_name=d['name']
-        self.processbtn.setText('Seguir objeto' if d['mode']=='SAM 2' else 'Procesar video')
+        self.processbtn.setText('Seguir objeto' if d['mode'] in motors.TRACK else 'Procesar video')
         def change(key,value):
             if self.clip is not c or value==d[key]:return
             d[key]=value
@@ -381,8 +488,11 @@ class Editor(QMainWindow):
             if key=='fps':
                 self.pause()
                 self.draw()
-            if key in ['mode','device','model']:c.mask=False
-            if key in ['mode','color','model','device','grow','feather','particles','threshold','softness','radius']:
+            if key in ['mode','device','model','analysis','threshold']:c.mask=False
+            if key=='mode':
+                d['device']='auto'
+                d['tool']='Lazo' if value=='Lazo fijo' else 'Trazo'
+            if key in ['analysis','mode','color','model','device','grow','feather','particles','threshold','softness','radius']:
                 self.invalidate()
             if key=='mode':
                 self.canvas.stroke=[]
@@ -409,23 +519,38 @@ class Editor(QMainWindow):
             button(r,'+',spin.stepUp,'plain').setFixedWidth(24)
         def options(key,title,values):
             label(box,title,'dim')
+            if d[key] not in values:d[key]=next(iter(values))
             w=combo(box,list(values.values()))
             w.setCurrentIndex(list(values).index(d[key]))
             w.currentIndexChanged.connect(lambda idx:change(key,list(values)[idx]))
         if i==0:
             field('name','Nombre de animación')
             number('fps','FPS de salida',0.1,240,True)
-            options('mode','Método',{'SAM 2':'SAM 2  ·  Objeto','Lazo fijo':'Lazo fijo  ·  Sin IA','Color':'Color  ·  Paleta','Original':'Original  ·  Sin recorte'})
-            if d['mode'] in ('SAM 2','Lazo fijo'):
-                options('tool','Herramienta',{'Lazo':'Lazo libre','Puntos':'Puntos'})
-                label(box,'Arrastra para incluir. Usa el botón derecho para restar. Un clic añade un punto.','mint',True)
-                if d['mode']=='Lazo fijo':
-                    label(box,'El contorno queda fijo hasta el siguiente cuadro marcado.','dim',True)
-                    button(box,'Deshacer trazo',lambda:self.undo(False))
-                    button(box,'Limpiar cuadro',lambda:self.undo(True),'plain')
-            if d['mode']=='SAM 2':
-                options('model','Modelo',engine.LABELS)
-                options('device','Procesador',{'auto':'Automático','cpu':'CPU  ·  Sin CUDA','cuda':'NVIDIA  ·  CUDA'})
+            options('mode','Motor de recorte',motors.MODES)
+            if d['mode']=='Auto':
+                active=motors.choose(d,self.profile,len(c.frames))
+                label(box,'Selección automática  ·  '+('Rápido' if active=='Ligero' else active),'mint',True)
+            if d['mode'] in motors.TRACK|{'Lazo fijo','Color'}:
+                choices={'Trazo':'Trazo interior','Puntos':'Puntos','Lazo':'Contorno cerrado'}
+                if d['mode']=='Lazo fijo':choices.pop('Trazo')
+                if d['mode'] in ('Color','Ligero','Auto'):choices.pop('Lazo')
+                if d['tool'] not in choices:d['tool']=next(iter(choices))
+                options('tool','Herramienta',choices)
+                if d['mode']!='Color':
+                    label(box,'Traza dentro del objeto o marca puntos. El botón derecho resta.' if d['mode']!='Lazo fijo' else 'El recorte permanece fijo hasta otra marca.','dim',True)
+                    rr=row(box)
+                    button(rr,'Deshacer',lambda:self.undo(False))
+                    button(rr,'Limpiar cuadro',lambda:self.undo(True),'plain')
+            if d['mode'] in ('Ligero','Auto'):
+                number('threshold','Tolerancia',0,255)
+                options('analysis','Lado de análisis · Rápido',{384:'384 px · Ahorro',512:'512 px · Equilibrado',768:'768 px · Detalle',0:'Original'})
+                if d['mode']=='Ligero':options('device','Aceleración',{'auto':'Automática','cpu':'CPU','opencl':'GPU OpenCL · Prueba'})
+                label(box,'Rápido busca zonas conectadas parecidas al trazo. Para objetos complejos usa IA.','dim',True)
+            if d['mode'] in ('SAM 2','EdgeTAM','XMem'):
+                if d['mode']=='SAM 2':options('model','Modelo',engine.LABELS)
+                options('device','Procesador',{'auto':'Automático','cpu':'CPU','cuda':'NVIDIA · CUDA'})
+                if d['mode']=='XMem':label(box,'Para iniciar con precisión, dibuja un contorno cerrado.','dim',True)
+            if d['mode'] in ('SAM 2','EdgeTAM'):
                 r=row(box)
                 label(r,'Objeto activo','dim')
                 self.obj=QSpinBox()
@@ -433,15 +558,15 @@ class Editor(QMainWindow):
                 self.obj.setValue(getattr(c,'obj',1))
                 self.obj.valueChanged.connect(lambda v:setattr(c,'obj',v))
                 r.addWidget(self.obj)
-                label(box,'Marca un solo cuadro y pulsa Seguir objeto. SAM 2 seguirá el objeto hacia adelante y atrás. F5 prueba este cuadro.','dim',True)
-                button(box,'Deshacer marca',lambda:self.undo(False))
-                button(box,'Limpiar este cuadro',lambda:self.undo(True),'plain')
+                label(box,'Marca un solo cuadro y pulsa Seguir objeto. El motor seguirá el objeto hacia adelante y atrás. F5 prueba este cuadro.','dim',True)
+
             elif d['mode']=='Color':
-                label(box,'Haz clic sobre el fondo del original. Afina el resultado en Colores.','dim',True)
+                options('action','Acción',{'Quitar':'Quitar tonos','Conservar':'Conservar tonos'})
+                label(box,'Un clic toma un tono. Arrastra para muestrear varios. En Colores puedes revisar las muestras.','dim',True)
                 button(box,'Editar paleta',lambda:self.tab(1),'purple')
-            else:label(box,'Exporta directamente los fotogramas con su transparencia original.','dim',True)
+            elif d['mode']=='Original':label(box,'Exporta directamente los fotogramas con su transparencia original.','dim',True)
         elif i==1:
-            if d['mode']=='SAM 2':
+            if d['mode'] in motors.TRACK:
                 options('particles','Recuperar destellos',{'No':'Desactivado','Cerca':'Cerca del objeto','Global':'Toda la escena'})
                 number('radius','Radio (px)',0,30)
             label(box,'PALETA DE COLOR','cap')
@@ -643,9 +768,9 @@ class Editor(QMainWindow):
                         image.save(frames[-1])
                     self.report((j+1)*100/len(files),'Importando secuencia')
             else:frames=engine.extract(files[0],src,f,size,self.cancel,self.report)
-            mode='Original' if png else 'Color' if self.profile=='Color' or not importlib.util.find_spec('sam2') else 'SAM 2'
+            mode='Original' if png else 'Auto'
             d=studio.fresh(key,f,mode)
-            d['device']={'CPU':'cpu','GPU':'cuda'}.get(self.profile,'auto')
+
             return studio.Clip(path,d,frames)
         def done(c):
             self.clips.append(c)
@@ -750,14 +875,17 @@ class Editor(QMainWindow):
         self.pause()
         c=self.clip
         if self.picking or c.data['mode']=='Color':
-            with Image.open(c.frames[c.index]) as im:rgb=list(im.convert('RGB').getpixel((x,y)))
+            colors=motors.swatches(c.frames[c.index],polygon or [(x,y)],c.data['threshold'])
             self.picking=False
-            rule=[c.data['action'],rgb]
-            if rule not in c.data['palette']:c.data['palette'].append(rule)
+            for rgb in colors:
+                rule=[c.data['action'],rgb]
+                if rule not in c.data['palette']:c.data['palette'].append(rule)
             self.change_palette()
-        elif c.data['mode'] in ('SAM 2','Lazo fijo'):
+        elif c.data['mode'] in motors.TRACK|{'Lazo fijo'}:
             mark=[getattr(c,'obj',1),x,y,pos]
-            if polygon:mark.append(polygon)
+            if polygon:
+                mark.append(polygon)
+                if c.data['tool']=='Trazo' and c.data['mode']!='Lazo fijo':mark.append('stroke')
             c.data['marks'].setdefault(c.index,[]).append(mark)
             c.mask=False
             self.invalidate()
@@ -775,7 +903,7 @@ class Editor(QMainWindow):
         d=c.data
         if c.result or d['mode']=='Original':return self.set_view(self.view or 2)
         marks=d['marks'].get(c.index,[])
-        if d['mode']=='SAM 2' and c.mask and (c.path/'masks'/f'{c.index:06d}.png').is_file():
+        if d['mode'] in motors.TRACK and c.mask and (c.path/'masks'/f'{c.index:06d}.png').is_file():
             index=c.index
             def render_cached():
                 with tempfile.TemporaryDirectory() as folder:
@@ -790,27 +918,33 @@ class Editor(QMainWindow):
         if d['mode']=='Lazo fijo' and not marks and d['marks']:
             keys=sorted(d['marks'])
             marks=d['marks'][max((i for i in keys if i<=c.index),default=keys[0])]
-        if d['mode'] in ('SAM 2','Lazo fijo') and not any(p[3] for p in marks):return self.error('Marca primero el objeto en este cuadro con clic izquierdo.')
+        if d['mode'] in motors.TRACK|{'Lazo fijo'} and not any(p[3] for p in marks):return self.error('Marca primero el objeto en este cuadro con clic izquierdo.')
         def done(im):
             c.preview=(c.index,im)
             self.set_view(self.view or 1)
             if not im.getchannel('A').getbbox():self.note.setText('Selección vacía. Revisa los puntos o el umbral.')
+        d=self.resolve(c,True)
+        if d is None:return
         self.job(lambda:engine.preview_frame(c.frames[c.index],marks,d,d['model'],d['device'],self.cancel,self.report),done)
     def process(self,reuse=False):
         c=self.clip
         if not c:return self.add()
         d=c.data
         if d['mode']=='Original':return self.set_view(2)
-        if d['mode']=='SAM 2':
+        if d['mode'] in motors.TRACK:
             marks=[p for ps in d['marks'].values() for p in ps]
             if not marks or {p[0] for p in marks}!={p[0] for p in marks if p[3]}:return self.error('Pon al menos una marca positiva por objeto.')
             if reuse and not c.mask:return self.error('Primero procesa el seguimiento en esta sesión.')
+        if reuse and d['mode']=='Auto':d=dict(d,mode=motors.choose(d,self.profile,len(c.frames)))
+        if not reuse:
+            d=self.resolve(c,False)
+            if d is None:return
         def work():
             masks=c.path/'masks'
             if d['mode']=='Lazo fijo':engine.manual_masks(c.frames,d['marks'],masks,self.cancel,self.report)
-            if d['mode']=='SAM 2' and not reuse:
+            if d['mode'] in motors.TRACK and not reuse:
                 c.mask=False
-                engine.sam_masks(c.frames,d['marks'],masks,d['model'],d['device'],self.cancel,self.report)
+                motors.run(c.frames,d['marks'],masks,d,self.cancel,self.report)
                 c.mask=True
             dest=Path(tempfile.mkdtemp(dir=c.path))
             engine.render(c.frames,masks,dest,d,self.cancel,self.report)
@@ -828,7 +962,7 @@ class Editor(QMainWindow):
         self.pause()
         dlg=QDialog(self)
         dlg.setWindowTitle('Exportar')
-        dlg.setMinimumWidth(440)
+        dlg.setMinimumWidth(486)
         box=layout(dlg,pad=20,gap=10)
         label(box,'Exportar animación','title')
         label(box,'Nombre de salida','dim')
@@ -837,44 +971,83 @@ class Editor(QMainWindow):
         label(box,'Formato','dim')
         formats=['Bedrock','PNG','GIF','WebM','Spritesheet','Minecraft']
         fmt=combo(box,['Minecraft Bedrock  ·  HUD + .mcpack','PNG  ·  Secuencia','GIF  ·  Animación','WebM  ·  VP9 alfa','Spritesheet  ·  PNG + JSON','Minecraft Java  ·  PNG + .mcmeta'])
-        scope=combo(box,['Solo muerte  ·  muerte.png','Animación seleccionada','Todo el proyecto'])
-        scope.setCurrentIndex(1)
-        label(box,'Límite de textura por lado (px)','dim')
+        scope=combo(box,['Animación seleccionada','Todas las animaciones','Solo muerte · HUD antiguo'])
+        qlabel=label(box,'Calidad del spritesheet','cap')
+        quality=combo(box,['Ajustar al límite · un PNG','Original 100 % · un PNG automático','Original 100 % · usar mis columnas','Original 100 % · dividir en páginas'])
+        qualities=['fit','native','fixed','pages']
+        llabel=label(box,'Máximo por lado (px)','dim')
         limit=combo(box,['2048','4096','8192','16384'])
         limit.setCurrentIndex(2)
-        hint=label(box,'','dim',True)
+        columns=QSpinBox()
+        columns.setRange(1,128)
+        columns.setPrefix('Columnas   ')
+        columns.setValue(self.clip.data['columns'])
+        box.addWidget(columns)
+        def configured(c):
+            return studio.Clip(c.path,dict(c.data,columns=columns.value()),c.frames,c.result)
+        hint=label(box,'','mint',True)
+        tip=label(box,'','dim',True)
         def info(*_):
             i=fmt.currentIndex()
-            scope.setEnabled(i==0)
-            limit.setEnabled(i in (0,4,5))
-            hint.setText(['El nombre de salida identifica el paquete. Cada animación conserva su propia textura y comando. Solo muerte usa el clip activo con el activador original.','Un PNG por cuadro, numerado en orden.','GIF utiliza transparencia binaria.','Video sin audio con transparencia.','Configura las columnas en Bedrock. El atlas se divide en páginas si hace falta.','Tira vertical cuadrada. Minecraft admite hasta 20 cuadros por segundo.'][i])
-            if i==0:
-                chosen=self.clips if scope.currentIndex()==2 else [self.clip]
+            grid=i in (0,4)
+            scope.setVisible(i==0)
+            qlabel.setVisible(grid)
+            quality.setVisible(grid)
+            quality.model().item(3).setEnabled(i==4)
+            if i==0 and quality.currentIndex()==3:quality.setCurrentIndex(0)
+            q=qualities[quality.currentIndex()]
+            columns.setVisible(grid and q in ('fixed','pages'))
+            limit.setVisible(grid or i==5)
+            llabel.setVisible(grid or i==5)
+            cap=int(limit.currentText())
+            tip.setText('')
+            if grid:
+                chosen=self.clips if i==0 and scope.currentIndex()==1 else [self.clip]
+                if q=='pages':
+                    with Image.open(self.clip.frames[0]) as im:w,h=im.size
+                    n=len(self.clip.frames)
+                    x=min(columns.value(),cap//w,n)
+                    y=cap//h
+                    if x*y:
+                        hint.setText(f'{(n+x*y-1)//(x*y)} PNG · hasta {x*w} × {min(y,(n+x-1)//x)*h} px · cuadros de {w} × {h} px')
+                        tip.setText('El archivo JSON indica la página y la posición de cada cuadro.')
+                    else:hint.setText('Un solo cuadro supera el límite. Sube el máximo o usa Ajustar.')
+                    return
                 try:
-                    reports=[studio.resolution(c,int(limit.currentText())) for c in chosen]
+                    reports=[studio.resolution(configured(c) if q=='fixed' else c,cap,q) for c in chosen]
                     details='\n'.join(t for t,_ in reports[:3])
                     if len(reports)>3:details+=f'\n+ {len(reports)-3} más'
-                    if any(reduced for _,reduced in reports):details+='\nSe reducirá la resolución para caber en el atlas.'
                     hint.setText(details)
+                    if q=='fit':tip.setText('Se reducirá la resolución. Usa Original para evitarlo.' if any(r for _,r in reports) else 'Cabe sin reducir. PNG conserva todos los píxeles.')
+                    else:tip.setText('El límite sirve de referencia. El PNG puede superarlo. Algunas GPU o juegos no podrán abrir texturas muy grandes.')
                 except ValueError as e:hint.setText(str(e))
-        scope.currentIndexChanged.connect(info)
-        limit.currentIndexChanged.connect(info)
-        fmt.currentIndexChanged.connect(info)
+            else:hint.setText(['','Un PNG por cuadro, numerado en orden.','GIF utiliza transparencia binaria.','Video sin audio con transparencia.','','Textura vertical. Minecraft admite hasta 20 cuadros por segundo.'][i])
+        columns.valueChanged.connect(info)
+        for ctrl in [scope,limit,fmt,quality]:ctrl.currentIndexChanged.connect(info)
         info()
         button(box,'Elegir carpeta y exportar…',dlg.accept,'primary')
         if not show_dialog(dlg):return
         kind=formats[fmt.currentIndex()]
         clips=[self.clip]
+        q=qualities[quality.currentIndex()] if kind in ('Bedrock','Spritesheet') else 'pages'
         if kind=='Bedrock':
-            if scope.currentIndex()==0:
+            if scope.currentIndex()==2:
                 c=self.clip
                 clips=[studio.Clip(c.path,dict(c.data,name='muerte',token='muerte',legacy=True),c.frames,c.result)]
-            elif scope.currentIndex()==2:clips=list(self.clips)
+            elif scope.currentIndex()==1:clips=list(self.clips)
+        if kind in ('Bedrock','Spritesheet') and q in ('fixed','pages'):clips=[configured(c) for c in clips]
+        cap=int(limit.currentText())
         try:
             for c in clips:c.output
-            if kind=='Bedrock':
-                reductions=[text for text,small in (studio.resolution(c,int(limit.currentText())) for c in clips) if small]
-                if reductions and not self.ask('Se reducirá la resolución. Puedes reducir los FPS al importar o subir el límite. Máximo 64 megapíxeles por atlas.\n\n'+'\n'.join(reductions[:4])+'\n¿Exportar así?'):return
+            if kind in ('Bedrock','Spritesheet') and q!='pages':
+                warnings=[]
+                for c in clips:
+                    text,reduced=studio.resolution(c,cap,q)
+                    w,h,x,y=studio.grid(c,cap,q)
+                    if reduced:warnings.append(text+' · Resolución reducida')
+                    elif max(w*x,h*y)>cap or w*h*x*y>67108864:
+                        warnings.append(text+f' · En memoria ocupa ~{w*h*x*y*4/1048576:.0f} MiB sin comprimir.')
+                if warnings and not self.ask('Revisa el tamaño. Una textura grande puede no abrir en el juego o en tu GPU.\n\n'+'\n'.join(warnings[:4])+'\n¿Continuar?'):return
         except ValueError as e:return self.error(e)
         if kind=='Minecraft' and self.clip.data['fps']>20 and not self.ask('Se reproducirá más lento a 20 FPS. ¿Continuar?'):return
         parent=QFileDialog.getExistingDirectory(self,'Destino')
@@ -884,7 +1057,7 @@ class Editor(QMainWindow):
         def done(path):
             self.status.setText('Exportado en '+str(path))
             if self.ask('Exportación terminada. ¿Abrir la carpeta?'):QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-        self.job(lambda:studio.export(clips,parent,text,kind,cap,self.cancel,self.report),done)
+        self.job(lambda:studio.export(clips,parent,text,kind,cap,self.cancel,self.report,q),done)
     def report(self,n,msg):self.queue.put(('progress',n,msg))
     def job(self,fn,done,canstop=True):
         if self.busy:return
@@ -992,6 +1165,9 @@ def application():
 
 if __name__=='__main__':
     app=application()
+    if '--models' in sys.argv:
+        prepare_models(app)
+        sys.exit(0)
     win=Editor()
     win.showMaximized()
     sys.exit(show_dialog(app))

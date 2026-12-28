@@ -1,4 +1,4 @@
-﻿#define AppVersion "2.1.0"
+﻿#define AppVersion "2.2.0"
 [Setup]
 AppId=FrameForgeStudio.JosueTwT
 AppName=FrameForge Studio
@@ -29,6 +29,7 @@ Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; Fl
 
 [Files]
 Source: "..\studio.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\motors.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\title.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\NOTES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\app.py"; DestDir: "{app}"; Flags: ignoreversion
@@ -70,7 +71,7 @@ begin
     True, False);
   MotorPage.Add('CPU + SAM 2 — IA para cualquier objeto, sin CUDA');
   MotorPage.Add('NVIDIA + SAM 2 — GPU compatible; también admite CPU');
-  MotorPage.Add('Ligero (Color) — fondos uniformes, sin IA ni CUDA');
+  MotorPage.Add('Ligero (Color) — puntos, trazos y movimiento sin CUDA');
   MotorPage.SelectedValueIndex := 0;
   Previous := GetPreviousData('Motor', 'CPU');
   if Previous = 'GPU' then MotorPage.SelectedValueIndex := 1;

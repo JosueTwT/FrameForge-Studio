@@ -38,7 +38,7 @@ $form.Font=New-Object Drawing.Font('Segoe UI',10)
 function Label($text,$x,$y,$w,$h) {
   $l=New-Object Windows.Forms.Label; $l.Text=$text; $l.Location=New-Object Drawing.Point($x,$y); $l.Size=New-Object Drawing.Size($w,$h); $form.Controls.Add($l); return $l
 }
-$brand=Label 'FrameForge Studio 2.1.0' 24 18 620 42
+$brand=Label 'FrameForge Studio 2.2.0' 24 18 620 42
 $brand.Font=New-Object Drawing.Font('Segoe UI',22,[Drawing.FontStyle]::Bold); $brand.ForeColor=[Drawing.Color]::Aquamarine
 $null=Label 'Selecciona un motor. Podrás cambiarlo más adelante desde el programa.' 27 64 620 34
 $null=Label 'Carpeta de instalación' 27 102 620 24
@@ -48,7 +48,7 @@ $browse.Add_Click({ $d=New-Object Windows.Forms.FolderBrowserDialog; if($d.ShowD
 $choices=@(
   @('CPU + SAM 2 (recomendado sin NVIDIA)','IA para seleccionar cualquier objeto. Intel/AMD; no descarga CUDA. Puede ser lento.'),
   @('NVIDIA + SAM 2','IA acelerada con una GPU compatible. También permite usar CPU; descarga más grande.'),
-  @('Ligero · Color','Sin PyTorch ni CUDA en una instalación nueva. Ideal para fondos uniformes y glitches.')
+  @('Ligero · Color','Sin PyTorch ni CUDA en una instalación nueva. Incluye puntos y trazos.')
 )
 $radios=@()
 for($i=0;$i -lt 3;$i++){

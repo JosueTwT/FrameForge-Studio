@@ -74,7 +74,7 @@ assert win.clip.data['scale']==100 and not errors,errors
 win.modified=False
 win.close()
 from unittest.mock import patch
-with patch.object(updater,'check',return_value=dict(available=True,latest='2.2.0',notes='Prueba de notas')),patch.object(updater,'save_skip') as skip,patch.object(updater,'should_notify',return_value=True):
+with patch.object(updater,'check',return_value=dict(available=True,latest='2.3.0',notes='Prueba de notas')),patch.object(updater,'save_skip') as skip,patch.object(updater,'should_notify',return_value=True):
     win=Editor(True)
     win.show()
     def dismiss():
@@ -91,7 +91,50 @@ with patch.object(updater,'check',return_value=dict(available=True,latest='2.2.0
     while not skip.called and time.time()<end:
         app.processEvents()
         time.sleep(.02)
-    skip.assert_called_once_with('2.2.0')
+    skip.assert_called_once_with('2.3.0')
     t.stop()
     win.close()
     print('Startup notification and notes OK')
+
+# Test the model picker, guide, export dialog and automatic CPU tracking.
+win=Editor(False)
+win.show()
+app.processEvents()
+folder=win.base/'seq'
+folder.mkdir()
+frames=[]
+for i in range(5):
+    im=Image.new('RGB',(320,180))
+    im.paste('red',(60+i,35,220,150))
+    frames.append(folder/f'{i:06}.png')
+    im.save(frames[-1])
+win.clips=[studio.Clip(folder,studio.fresh('demo',24,'Auto'),frames)]
+win.select(0)
+win.error=lambda err:errors.append(str(err))
+win.mark(88,55,True,[(88,55),(100,56),(110,65)])
+win.preview()
+wait()
+assert win.clip.preview and not errors,errors
+win.process()
+wait()
+assert len(win.clip.result)==5 and not errors,errors
+seen=[]
+def visit():
+    dlg=app.activeModalWidget()
+    try:
+        if dlg.windowTitle()=='Exportar':
+            fmt,scope,quality,limit=dlg.findChildren(QComboBox)
+            fmt.setCurrentIndex(4)
+            for i in [1,2,3,0]:
+                quality.setCurrentIndex(i)
+                app.processEvents()
+                assert not dlg.grab().isNull()
+        seen.append(dlg.windowTitle())
+    finally:dlg.reject()
+for method in (win.guide,win.models,win.export):
+    QTimer.singleShot(60,visit)
+    method()
+assert len(seen)==3,seen
+win.modified=False
+win.close()
+print('Guide, model picker, Auto tracking, four export settings OK')

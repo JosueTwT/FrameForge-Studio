@@ -1,7 +1,7 @@
 import tempfile,zipfile
 from pathlib import Path
 import updater
-assert updater._parts("2.1.0")>updater._parts("1.1.0")
+assert updater._parts("2.2.0")>updater._parts("1.1.0")
 with tempfile.TemporaryDirectory() as tmp:
     tmp=Path(tmp)
     valid=tmp/"good.zip"
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for f in ("app.py","engine.py","updater.py","Instalador/install.ps1","Instalador/install-core.ps1"):
             z.writestr("FrameForge/"+f,"stub")
     data=asset.getvalue()
-    manifest=dict(version="2.2.0",package_url=updater.PREFIX+"v2.2.0/app.zip",sha256=hashlib.sha256(data).hexdigest())
+    manifest=dict(version="2.3.0",package_url=updater.PREFIX+"v2.3.0/app.zip",sha256=hashlib.sha256(data).hexdigest())
     with patch.object(updater,"PREFS",root/"prefs.json"),patch.object(updater.urllib.request,"urlopen",side_effect=[io.BytesIO(json.dumps(manifest).encode()),io.BytesIO(data),io.BytesIO(data)]):
         info=updater.check()
         assert updater.should_notify(info)

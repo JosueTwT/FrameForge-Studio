@@ -13,7 +13,7 @@ def slug(s):
 def fresh(name,fps,mode):
     return dict(name=name,fps=fps,mode=mode,model='tiny',device='auto',color=[0,0,0],threshold=22,softness=24,
         particles='No',radius=10,grow=0,feather=0,marks={},offset_x=0,offset_y=0,scale=100,layer=31,
-        cycles=1,token=name,legacy=False,edge=0,columns=8,fit=False,palette=[],tool="Lazo",action="Quitar")
+        cycles=1,token=name,legacy=False,edge=0,columns=8,fit=False,palette=[],tool='Trazo',action='Quitar',analysis=512)
 
 class Clip:
     def __init__(self,path,data,frames,result=None):
@@ -91,18 +91,23 @@ def put(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding='utf-8')
 
-def grid(c,limit):
+def grid(c,limit,quality='fit'):
+    """Choose a uniform grid. Native ignores the profile cap. Fixed uses the requested column count."""
     with Image.open(c.frames[0]) as im:w,h=im.size
     d=c.data
+    n=len(c.frames)
+    if quality in ('native','fixed'):
+        if quality=='fixed':cols=min(n,max(1,d['columns']))
+        else:
+            cols=min(range(1,n+1),key=lambda x:(max(w*x,h*math.ceil(n/x)),x*math.ceil(n/x)))
+        return w,h,cols,math.ceil(n/cols)
     if d['edge']:
         ratio=min(1,d['edge']/max(w,h))
         w,h=max(1,round(w*ratio)),max(1,round(h*ratio))
-    n=len(c.frames)
-    # Maximize actual frame resolution before minimizing unused cells.
     best=None
     for cols in range(1,min(limit,n)+1):
         rows=math.ceil(n/cols)
-        ratio=min(1,limit/(cols*w),limit/(rows*h),math.sqrt(67108864/(cols*rows*w*h)))
+        ratio=min(1,limit/(cols*w),limit/(rows*h))
         fw,fh=int(w*ratio),int(h*ratio)
         if min(fw,fh)<1:continue
         rank=(fw*fh,-(rows*cols-n),-abs(cols-d['columns']))
@@ -110,13 +115,48 @@ def grid(c,limit):
     if not best:raise ValueError('Demasiados fotogramas para una textura. Reduce los FPS.')
     return best[1]
 
-def resolution(c,limit):
+def resolution(c,limit,quality='fit'):
     with Image.open(c.frames[0]) as im:src=im.size
-    w,h,x,y=grid(c,limit)
+    w,h,x,y=grid(c,limit,quality)
     return (f"{c.data['name']}   ·   {src[0]} × {src[1]} → {w} × {h} px"
-        f"\nAtlas {x*w} × {y*h} px   ·   {x} × {y} cuadros", (w,h)!=src)
+        f"\nPNG {x*w} × {y*h} px   ·   {x} × {y} celdas   ·   {x*y*w*h/1e6:.1f} MP", (w,h)!=src)
 
-def bedrock(clips,dest,name,limit,cancel,report):
+def write_sheet(path,files,grid_spec,cancel,progress):
+    """Stream RGBA scanlines in strips. Only a single row of frames is retained."""
+    import zlib, struct
+    w,h,cols,rows=grid_spec
+    width,height=w*cols,h*rows
+    if max(width,height)>2147483647:raise ValueError('Dimensiones fuera del formato PNG.')
+    pack=lambda i:struct.pack('>I',i)
+    frames=[]
+    with path.open('wb') as out:
+        def chunk(kind,data):
+            out.write(pack(len(data))+kind+data+pack(zlib.crc32(kind+data)))
+        out.write(b'\x89PNG\r\n\x1a\n')
+        chunk(b'IHDR',pack(width)+pack(height)+bytes([8,6,0,0,0]))
+        codec=zlib.compressobj(5)
+        for line in range(rows):
+            strip=Image.new('RGBA',(width,h))
+            for col in range(cols):
+                j=line*cols+col
+                if j>=len(files):break
+                engine.check(cancel)
+                with Image.open(files[j]) as im:
+                    rgba=im.convert('RGBA')
+                    if rgba.size!=(w,h):rgba=rgba.resize((w,h),Image.Resampling.LANCZOS)
+                    strip.paste(rgba,(col*w,0))
+                frames.append(dict(frame=j,page=0,x=col*w,y=line*h,w=w,h=h))
+                progress(j+1)
+            for y in range(h):
+                if y%32==0:engine.check(cancel)
+                block=codec.compress(b'\x00'+strip.crop((0,y,width,y+1)).tobytes())
+                if block:chunk(b'IDAT',block)
+            del strip
+        chunk(b'IDAT',codec.flush())
+        chunk(b'IEND',b'')
+    return frames
+
+def bedrock(clips,dest,name,limit,cancel,report,quality='fit'):
     if not clips:raise ValueError('Selecciona una animación.')
     title=json.loads(Path(__file__).with_name('title.json').read_text())
     hud={'namespace':'hud','hud_title_text':title}
@@ -134,23 +174,15 @@ def bedrock(clips,dest,name,limit,cancel,report):
         triggers.append(token(d))
         commands.append(command(d))
         files=c.output
-        w,h,cols,rows=grid(c,limit)
-        if w*h*cols*rows>67108864:raise ValueError('Atlas de más de 64 megapíxeles. Reduce el tamaño de los cuadros.')
-        sheet=Image.new('RGBA',(cols*w,rows*h))
+        w,h,cols,rows=grid(c,limit,quality)
+        write_sheet(textures/(key+'.png'),files,(w,h,cols,rows),cancel,
+            lambda j:report(100*(k+j/len(files))/len(clips),'Atlas · '+key))
         frames=[]
-        for j,file in enumerate(files):
-            engine.check(cancel)
+        for j in range(len(files)):
             x,y=j%cols*w,j//cols*h
-            with Image.open(file) as im:
-                im=im.convert('RGBA')
-                if im.size!=(w,h):im=im.resize((w,h),Image.Resampling.LANCZOS)
-                sheet.paste(im,(x,y))
             ms=round((j+1)*1000/d['fps'])-round(j*1000/d['fps'])
             frames.append(dict(filename=f'{key}_{j:06}.png',frame=dict(x=x,y=y,w=w,h=h),rotated=False,trimmed=False,
                 spriteSourceSize=dict(x=0,y=0,w=w,h=h),sourceSize=dict(w=w,h=h),duration=ms))
-            report(100*(k+(j+1)/len(files))/len(clips),'Atlas · '+key)
-        sheet.save(textures/(key+'.png'))
-        del sheet
         put(textures/(key+'.json'),dict(frames=frames*d['cycles'],meta=dict(app='FrameForge Studio',image=key+'.png',format='RGBA8888',size=dict(w=cols*w,h=rows*h),scale='1')))
         life=sum(f['duration'] for f in frames)*d['cycles']/1000
         hud[base]=dict(type='image',force_texture_reload=True,layer=d['layer'],offset=[d['offset_x'],d['offset_y']],
@@ -176,7 +208,7 @@ def bedrock(clips,dest,name,limit,cancel,report):
             if f.is_file():z.write(f,f.relative_to(pack))
     (dest/'comandos.txt').write_text('\n'.join(commands),encoding='utf-8')
 
-def export(clips,parent,name,kind,limit,cancel,report):
+def export(clips,parent,name,kind,limit,cancel,report,quality='pages'):
     name=name.strip()
     if not name or re.search(r'[<>:"/\\|?*\x00-\x1f]',name) or name.endswith('.'):raise ValueError('Nombre de archivo inválido.')
     slug(name.split('.')[0])
@@ -184,7 +216,13 @@ def export(clips,parent,name,kind,limit,cancel,report):
     if dest.exists():raise ValueError('Ya existe una carpeta con este nombre. Elige otro.')
     tmp=Path(tempfile.mkdtemp(dir=parent))
     try:
-        if kind=='Bedrock':bedrock(clips,tmp,name,limit,cancel,report)
+        if kind=='Bedrock':bedrock(clips,tmp,name,limit,cancel,report,'fit' if quality=='pages' else quality)
+        elif kind=='Spritesheet' and quality!='pages':
+            c=clips[0]
+            spec=grid(c,limit,quality)
+            files=c.output
+            coords=write_sheet(tmp/(name+'.png'),files,spec,cancel,lambda j:report(100*j/len(files),'Escribiendo PNG'))
+            put(tmp/(name+'.json'),dict(fps=c.data['fps'],frame_width=spec[0],frame_height=spec[1],pages=[name+'.png'],frames=coords))
         else:
             c=clips[0]
             files=c.output
@@ -242,7 +280,7 @@ def import_pack(path,base,cancel,report):
             folder=Path(tempfile.mkdtemp(dir=base))
             files=[]
             with Image.open(BytesIO(read(target+'.png',280000000))) as atlas:
-                if atlas.width*atlas.height>67108864:raise ValueError('Atlas demasiado grande.')
+                if atlas.width*atlas.height>178956970:raise ValueError('Esta textura supera el límite seguro de reimportación. Abre el proyecto original.')
                 w,h=entry['uv_size']
                 if not (0<w<=atlas.width and 0<h<=atlas.height and count*w*h<=atlas.width*atlas.height):raise ValueError('Cuadrícula inválida.')
                 d['columns']=atlas.width//w

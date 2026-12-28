@@ -1,3 +1,12 @@
+## FrameForge Studio 2.2.0 · Recorte y exportación
+
+• Rápido sigue regiones de color desde puntos o trazos sin cargar SAM 2. Automático elige según perfil, modelos locales y memoria disponible.
+• Color permite tomar varias muestras al arrastrar. Revisa los tonos en Colores y elige Conservar o Quitar.
+• Pulsa F1 para abrir la guía y F5 para comprobar un cuadro. El seguimiento ligero informa del avance y los cuadros por segundo.
+• En Exportar puedes ajustar al límite, conservar el 100 % de la resolución importada o crear varias páginas PNG para spritesheets. Verás las dimensiones antes de guardar.
+• Los perfiles CPU y NVIDIA permiten descargar modelos durante la instalación o desde el editor. EdgeTAM, XMem y la aceleración OpenCL de Rápido son experimentales.
+• Las texturas enormes pueden superar lo que acepta el juego. Guarda el proyecto antes de actualizar. La instalación de dependencias necesita internet.
+
 # Cambios
 
 ## 2.1.0

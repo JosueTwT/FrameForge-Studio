@@ -141,21 +141,23 @@ def sam_masks(frames, prompts, maskdir, model, device, cancel, report):
         import torch
         from sam2.build_sam import build_sam2_video_predictor
     except ImportError as exc:
-        raise RuntimeError("SAM 2 no está instalado. En Objeto, pulsa Cambiar motor y selecciona CPU o NVIDIA. También puedes usar Color.") from exc
+        raise RuntimeError("SAM 2 no está instalado. En Motores y descargas, pulsa Cambiar instalación y selecciona CPU o NVIDIA. También puedes usar Color.") from exc
     import contextlib, tempfile
     if not prompts or not any(p[3] for group in prompts.values() for p in group):
         raise ValueError("Marca al menos un punto verde dentro del objeto.")
     if device.lower().startswith("auto"): device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA no está disponible. Usa CPU o instala PyTorch con CUDA.")
-    ckpt, cfg = checkpoint(model,cancel,report)
+    if model=='edge':
+        ckpt,cfg=ROOT/'models'/'edgetam.pt','configs/edgetam.yaml'
+    else:ckpt, cfg = checkpoint(model,cancel,report)
     maskdir.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="sam2_jpg_") as tmp:
         for i,f in enumerate(frames):
             check(cancel)
             with Image.open(f) as im: im.convert("RGB").save(Path(tmp)/f"{i:06d}.jpg", quality=98,subsampling=0)
             if i%20==0: report(0,f"Preparando imágenes SAM 2: {i+1}/{len(frames)}")
-        report(0, f"Cargando SAM 2 en {device}…")
+        report(0, f"Preparando {model} en {device}…")
         # SAM 2 may otherwise enter BF16 mixed precision on supported GPUs.
         # Some attention/memory paths combine BF16 activations with FP32 weights,
         # which raises: "mat1 and mat2 must have the same dtype". FrameForge
@@ -188,7 +190,7 @@ def sam_masks(frames, prompts, maskdir, model, device, cancel, report):
                     mask = (logits > 0).any(dim=0).squeeze().detach().cpu().numpy()
                     Image.fromarray(mask.astype(np.uint8)*255).save(maskdir/f"{idx:06d}.png")
                     seen.add(idx)
-                    report(100*len(seen)/len(frames),f"Seguimiento: {len(seen)}/{len(frames)}")
+                    report(100*len(seen)/len(frames),f"{model} · {device} · {len(seen)}/{len(frames)}")
             if len(seen)!=len(frames): raise RuntimeError("SAM 2 no produjo todas las máscaras.")
 
 def color_alpha(rgb, color, threshold, softness):
@@ -230,7 +232,7 @@ def render(frames, masks, out, settings, cancel, report):
         if grow>0: alpha=alpha.filter(ImageFilter.MaxFilter(2*grow+1))
         elif grow<0: alpha=alpha.filter(ImageFilter.MinFilter(1-2*grow))
         if settings["feather"]: alpha=alpha.filter(ImageFilter.GaussianBlur(settings["feather"]))
-        if mode=="SAM 2" and settings["particles"] != "No":
+        if mode in ("Auto","SAM 2","Ligero","EdgeTAM","XMem") and settings["particles"] != "No":
             extras = color_alpha(rgb,settings["color"],settings["threshold"],settings["softness"])
             if settings["particles"]=="Cerca":
                 r=settings["radius"]
@@ -280,13 +282,10 @@ def export_frames(frames, dest, kind, fps, columns, limit, cancel, report):
             per=cols*rows; data=[]
             for page, start in enumerate(range(0,len(frames),per)):
                 batch=frames[start:start+per]; usedcols=min(cols,len(batch))
-                sheet=Image.new("RGBA",(usedcols*w,math.ceil(len(batch)/cols)*h))
-                for j,f in enumerate(batch):
-                    check(cancel); x=(j%cols)*w;y=(j//cols)*h
-                    with Image.open(f) as a: sheet.paste(a,(x,y))
-                    data.append({"frame":start+j,"page":page,"x":x,"y":y,"w":w,"h":h})
-                sheet.save(dest/f"atlas_{page:03d}.png")
-                report(100*min(start+len(batch),len(frames))/len(frames),"Creando atlas…")
+                from studio import write_sheet
+                coords=write_sheet(dest/f"atlas_{page:03d}.png",batch,(w,h,usedcols,math.ceil(len(batch)/cols)),cancel,
+                    lambda j:report(100*(start+j)/len(frames),"Creando atlas…"))
+                data.extend(dict(r,page=page,frame=start+r['frame']) for r in coords)
             (dest/"atlas.json").write_text(json.dumps({"fps":fps,"frame_width":w,"frame_height":h,"frames":data},indent=2))
     (dest/"animacion.json").write_text(json.dumps({"fps":fps,"frames":len(frames),"format":kind},indent=2))
     report(100,"Exportación completa.")
@@ -298,8 +297,9 @@ def preview_frame(frame,marks,settings,model,device,cancel,report):
         work=Path(folder)
         if settings["mode"]=="Lazo fijo":
             manual_masks([frame],{0:marks},work/"masks",cancel,report)
-        if settings["mode"]=="SAM 2":
-            sam_masks([frame],{0:marks},work/"masks",model,device,cancel,report)
+        if settings['mode'] in ('SAM 2','Ligero','EdgeTAM','XMem'):
+            import motors
+            motors.run([frame],{0:marks},work/'masks',dict(settings,model=model,device=device),cancel,report)
         check(cancel)
         render([frame],work/"masks",work/"out",settings,cancel,report)
         with Image.open(work/"out"/"000000.png") as im:

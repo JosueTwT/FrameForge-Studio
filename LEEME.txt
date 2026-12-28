@@ -1,8 +1,8 @@
-FrameForge Studio 2.1.0 | Windows 10/11 x64
+FrameForge Studio 2.2.0 | Windows 10/11 x64
 
 Extrae todo el ZIP y ejecuta Instalar.bat. Si ya tienes FrameForge, cierra el editor primero.
 El instalador usa internet para preparar Python 3.11, Qt, FFmpeg y el motor elegido.
-CPU permite usar SAM 2 sin NVIDIA. Color sirve para fondos planos. El primer uso de cada modelo requiere conexión.
+CPU permite usar SAM 2 sin NVIDIA. Ligero incluye Rápido y Color sin PyTorch. F1 abre la guía. El primer uso de cada modelo requiere conexión.
 
 Ctrl+I importa un video. F5 revisa un cuadro. Ctrl+S guarda un proyecto portátil y Ctrl+O lo abre. Ctrl+E exporta.
 Guarda antes de cerrar. Los proyectos incluyen las imágenes y pueden ocupar mucho espacio.
