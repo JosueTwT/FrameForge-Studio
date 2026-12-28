@@ -13,7 +13,7 @@ def slug(s):
 def fresh(name,fps,mode):
     return dict(name=name,fps=fps,mode=mode,model='tiny',device='auto',color=[0,0,0],threshold=22,softness=24,
         particles='No',radius=10,grow=0,feather=0,marks={},offset_x=0,offset_y=0,scale=100,layer=31,
-        cycles=1,token=name,legacy=False,edge=0,columns=8,fit=False,palette=[],tool='Trazo',action='Quitar',analysis=512)
+        cycles=1,token=name,legacy=False,edge=0,columns=8,fit=False,palette=[],tool='Trazo',action='Quitar',analysis=512,paint={},volume=100,delay=0,track=True)
 
 class Clip:
     def __init__(self,path,data,frames,result=None):
@@ -40,6 +40,7 @@ def save(path,clips,cancel,report):
         with zipfile.ZipFile(temp,'w',allowZip64=True) as z:
             items=[]
             for i,c in enumerate(clips):
+                if (c.path/'sound.wav').exists():z.write(c.path/'sound.wav',f'{i}/sound.wav')
                 items.append(dict(settings=c.data,count=len(c.frames),ready=bool(c.result)))
                 for key,files in [('src',c.frames),('out',c.result)]:
                     for j,file in enumerate(files):
@@ -64,6 +65,9 @@ def load(path,base,cancel,report):
             if not (0<d['fps']<=1000 and 0<item['count']<=len(z.namelist())):raise ValueError('Tiempos inválidos.')
             d['marks']={int(k):v for k,v in d['marks'].items()}
             root=Path(tempfile.mkdtemp(dir=base))
+            d['paint']={int(k):v for k,v in d.get('paint',{}).items()}
+            if f'{i}/sound.wav' in z.namelist():
+                with z.open(f'{i}/sound.wav') as src,(root/'sound.wav').open('wb') as dst:shutil.copyfileobj(src,dst)
             def images(key):
                 folder=root/key
                 folder.mkdir()
@@ -208,7 +212,7 @@ def bedrock(clips,dest,name,limit,cancel,report,quality='fit'):
             if f.is_file():z.write(f,f.relative_to(pack))
     (dest/'comandos.txt').write_text('\n'.join(commands),encoding='utf-8')
 
-def export(clips,parent,name,kind,limit,cancel,report,quality='pages'):
+def _export(clips,parent,name,kind,limit,cancel,report,quality,sound):
     name=name.strip()
     if not name or re.search(r'[<>:"/\\|?*\x00-\x1f]',name) or name.endswith('.'):raise ValueError('Nombre de archivo inválido.')
     slug(name.split('.')[0])
@@ -240,6 +244,12 @@ def export(clips,parent,name,kind,limit,cancel,report,quality='pages'):
                 put(tmp/(name+'.json'),atlas)
             if kind=='Minecraft':
                 for suffix in ['.png','.png.mcmeta']:(tmp/('textura'+suffix)).rename(tmp/(slug(name)+suffix))
+        if sound and kind=='Bedrock':addon(clips,tmp,name,cancel)
+        if sound and kind=='WebM' and (clips[0].path/'sound.wav').exists():
+            video=tmp/(name+'.webm')
+            mux=tmp/'audio-output.tmp.webm'
+            engine.run_ff(['-i',video,'-i',clips[0].path/'sound.wav','-filter:a',audio_filter(clips[0]),'-map','0:v','-map','1:a','-c:v','copy','-c:a','libopus','-t',str(len(clips[0].frames)/clips[0].data['fps']),mux],cancel)
+            mux.replace(video)
         engine.check(cancel)
         tmp.rename(dest)
         return dest
@@ -295,3 +305,97 @@ def import_pack(path,base,cancel,report):
                     report((index+(j+1)/count)*100/len(entries),'Leyendo '+name)
             clips.append(Clip(folder,d,files))
     return clips
+
+def corrected(c,index,image):
+    """Final alpha edits are independent of the tracking prompts."""
+    from PIL import ImageDraw
+    edits=c.data['paint'].get(index)
+    if not edits:return image
+    alpha=image.getchannel('A')
+    with Image.open(c.frames[index]) as src:original=src.convert('RGBA').getchannel('A')
+    for restore,width,points in edits:
+        brush=Image.new('L',image.size)
+        draw=ImageDraw.Draw(brush)
+        pts=list(map(tuple,points))
+        width=max(1,min(512,int(width)))
+        draw.line(pts,fill=255,width=width,joint='curve')
+        for x,y in (pts[0],pts[-1]):
+            r=width//2
+            draw.ellipse((x-r,y-r,x+width-r-1,y+width-r-1),fill=255)
+            draw.point((x,y),fill=255)
+        alpha.paste(original if restore else 0,(0,0,*image.size),brush)
+    result=image.copy()
+    result.putalpha(alpha)
+    return result
+
+def import_sound(c,source,cancel):
+    tmp=c.path/'next.wav'
+    try:
+        engine.run_ff(['-i',source,'-vn','-ac','1','-ar','44100','-c:a','pcm_s16le',tmp],cancel)
+        engine.check(cancel)
+        tmp.replace(c.path/'sound.wav')
+    finally:tmp.unlink(missing_ok=True)
+
+def audio_filter(c):
+    return 'volume='+str(int(c.data['volume'])/100)+',adelay='+str(int(c.data['delay']))+':all=1'
+
+def addon(clips,dest,name,cancel):
+    pack=dest/name
+    bp=dest/'FrameForge_BP'
+    if bp==pack:bp=dest/'FrameForge_BP_2'
+    (bp/'functions/ff').mkdir(parents=True)
+    rp=json.loads((pack/'manifest.json').read_text('utf8'))['header']
+    put(bp/'manifest.json',dict(format_version=2,header=dict(name=name+' · Functions',description='FrameForge HUD + audio',uuid=str(uuid.uuid4()),version=[1,0,0],min_engine_version=[1,20,0]),modules=[dict(type='data',uuid=str(uuid.uuid4()),version=[1,0,0])],dependencies=[dict(uuid=rp['uuid'],version=rp['version'])]))
+    sounds={}
+    commands=[]
+    for c in clips:
+        engine.check(cancel)
+        key=slug(c.data['name'])
+        lines=[command(c.data)[1:]]
+        source=c.path/'sound.wav'
+        if source.exists():
+            target=pack/'sounds/ff'/(key+'.ogg')
+            target.parent.mkdir(parents=True,exist_ok=True)
+            args=['-i',source,'-af',audio_filter(c)]
+            try:engine.run_ff(args+['-c:a','libvorbis','-q:a','6',target],cancel)
+            except RuntimeError:engine.run_ff(args+['-ac','2','-c:a','vorbis','-strict','experimental',target],cancel)
+            event='ff.'+rp['uuid'][:8]+'.'+key
+            sounds[event]=dict(category='ui',sounds=['sounds/ff/'+key])
+            lines.append('playsound '+event+' @s ~ ~ ~ 1 1 1')
+        (bp/'functions/ff'/(key+'.mcfunction')).write_text('\n'.join(lines)+'\n',encoding='utf8')
+        commands.append('/function ff/'+key)
+    if sounds:put(pack/'sounds/sound_definitions.json',dict(format_version='1.14.0',sound_definitions=sounds))
+    (dest/'funciones.txt').write_text('\n'.join(commands),encoding='utf8')
+    with zipfile.ZipFile(dest/(name+'.mcaddon'),'w') as bundle:
+        for folder,suffix in [(pack,'RP'),(bp,'BP')]:
+            with tempfile.TemporaryDirectory() as temp:
+                path=Path(temp)/(suffix+'.mcpack')
+                with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as archive:
+                    for f in folder.rglob('*'):
+                        engine.check(cancel)
+                        if f.is_file():archive.write(f,f.relative_to(folder))
+                bundle.write(path,path.name)
+
+def export(clips,parent,name,kind,limit,cancel,report,quality='pages',sound=False):
+    import os
+    with tempfile.TemporaryDirectory(dir=parent) as folder:
+        prepared=[]
+        for j,c in enumerate(clips):
+            if not c.data['paint']:
+                prepared.append(c)
+                continue
+            out=Path(folder)/str(j)
+            out.mkdir()
+            frames=[]
+            for i,f in enumerate(c.output):
+                engine.check(cancel)
+                target=out/f'{i:06}.png'
+                if i in c.data['paint']:
+                    with Image.open(f) as im:corrected(c,i,im.convert('RGBA')).save(target)
+                else:
+                    try:os.link(f,target)
+                    except OSError:shutil.copyfile(f,target)
+                frames.append(target)
+            data=dict(c.data,paint={})
+            prepared.append(Clip(c.path,data,frames,frames))
+        return _export(prepared,parent,name,kind,limit,cancel,report,quality,sound)

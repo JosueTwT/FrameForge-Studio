@@ -3,10 +3,10 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 DIST=ROOT/"dist"
 DIST.mkdir(exist_ok=True)
-VERSION="2.2.0"
+VERSION="2.3.0"
 name=f"FrameForge-Studio-{VERSION}-Windows.zip"
 asset=DIST/name
-files=["motors.py","studio.py","title.json","NOTES.txt","app.py","engine.py","updater.py","updates.json","FrameForge.ico","LEEME.txt","Instalar.bat","Iniciar.bat",
+files=["language.py","motors.py","studio.py","title.json","NOTES.txt","app.py","engine.py","updater.py","updates.json","FrameForge.ico","LEEME.txt","Instalar.bat","Iniciar.bat",
        "Instalador/install.ps1","Instalador/install-core.ps1"]
 for f in files+["Setup/FrameForge.iss",".github/workflows/windows-release.yml"]:
     if f.endswith((".py",".ps1",".txt",".json",".iss",".yml")):

@@ -1,3 +1,25 @@
+## FrameForge Studio 2.3.0 · Keyframes, brush and audio
+
+• Choose English or Spanish during setup and switch languages from the top bar. Press F1 to tour the editor.
+• Color samples shades without tracking an object. With AI or Fast, track motion or hold the mask between keyframes.
+• Select multiple frames using Ctrl or Shift. Copy object marks, refine them and preview with F5.
+• Brush restores original pixels and Eraser hides them on the current frame. Ctrl+Z undoes the last local correction.
+• Save one sound per animation, with volume and delay. Export WebM with audio or a Bedrock add-on with functions.
+• For Bedrock, enable both packs and run the command from funciones.txt in the game. The separate .mcpack contains only the visuals.
+
+Keep a backup of older projects before editing. Some exports require substantial temporary disk space. Final sound and HUD behavior needs testing in the Bedrock client.
+
+## FrameForge Studio 2.3.0 · Cuadros guía, pincel y sonido
+
+• Elige Español o English al instalar y cambia desde la barra superior. Pulsa F1 para recorrer el editor.
+• Color toma muestras sin rastrear objetos. Con IA o Rápido puedes seguir el movimiento o mantener una máscara fija entre cuadros guía.
+• Controla varios cuadros con Ctrl o Mayús. Copia las marcas del objeto, corrígelas y comprueba el resultado con F5.
+• Pincel recupera el original y Borrador oculta píxeles solo en el cuadro actual. Ctrl+Z deshace el último retoque de ese cuadro.
+• Guarda un sonido por animación con volumen y retraso. Exporta WebM con audio o un complemento Bedrock con funciones.
+• Para Bedrock activa ambos paquetes y usa el comando de funciones.txt dentro del juego. El .mcpack independiente solo contiene la parte visual.
+
+Guarda una copia de los proyectos antiguos antes de editarlos. Algunas salidas requieren mucho espacio temporal. La prueba final del sonido y el HUD depende del cliente de Bedrock.
+
 ## FrameForge Studio 2.2.0 · Recorte y exportación
 
 • Rápido sigue regiones de color desde puntos o trazos sin cargar SAM 2. Automático elige según perfil, modelos locales y memoria disponible.

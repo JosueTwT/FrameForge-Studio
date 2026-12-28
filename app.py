@@ -23,6 +23,8 @@ except ImportError:
     from PySide2.QtGui import *
     from PySide2.QtWidgets import *
 ROOT=Path(__file__).parent
+import language
+T=language.translate
 STYLE="""
 * {color:#e5e9f5;font-family:"Segoe UI","DejaVu Sans";font-size:13px;}
 QMainWindow,QDialog,QMessageBox,QInputDialog {background:#0e1017}
@@ -71,7 +73,8 @@ def panel(box,width=0,row=False,pad=13):
     box.addWidget(frame)
     return layout(frame,row,pad)
 def label(box,text,style='',wrap=False):
-    l=QLabel(text)
+    l=QLabel(T(text))
+    l.setProperty('sourceLabel',text)
     l.setTextFormat(Qt.PlainText)
     l.setObjectName(style)
     l.setWordWrap(wrap)
@@ -82,7 +85,8 @@ def row(box,gap=6):
     box.addLayout(r)
     return r
 def button(box,text,callback,style='',key=''):
-    b=QPushButton(text)
+    b=QPushButton(T(text))
+    b.setProperty('sourceLabel',text)
     b.setObjectName(style)
     b.setCursor(Qt.PointingHandCursor)
     b.clicked.connect(lambda checked=False:callback())
@@ -92,7 +96,7 @@ def button(box,text,callback,style='',key=''):
     return b
 def combo(box,labels):
     c=QComboBox()
-    c.addItems(labels)
+    c.addItems([T(v) for v in labels])
     box.addWidget(c)
     return c
 def pix(im):
@@ -134,10 +138,10 @@ class Canvas(QWidget):
             p.drawPixmap(w//2-39,h//2-82,78,78,self.win.windowIcon().pixmap(128,128))
             p.setPen(QColor('#ebeffc'))
             p.setFont(QFont('Segoe UI',16,QFont.Bold))
-            p.drawText(QRect(0,h//2+6,w,32),Qt.AlignCenter,'Tu lienzo está listo')
+            p.drawText(QRect(0,h//2+6,w,32),Qt.AlignCenter,T('Tu lienzo está listo'))
             p.setFont(QFont('Segoe UI',10))
             p.setPen(QColor('#a2aecb'))
-            p.drawText(QRect(0,h//2+42,w,26),Qt.AlignCenter,'Arrastra un video o una secuencia PNG')
+            p.drawText(QRect(0,h//2+42,w,26),Qt.AlignCenter,T('Arrastra un video o una secuencia PNG'))
         else:
             size=self.image.size().scaled(w-12,h-12,Qt.KeepAspectRatio)
             r=QRect(QPoint(),size)
@@ -167,7 +171,15 @@ class Canvas(QWidget):
                     p.setBrush(QColor('#64ffd3' if pos else '#ff557d'))
                     p.drawEllipse(center,7,7)
                     p.drawText(QRectF(center.x()-8,center.y()-8,16,16),Qt.AlignCenter,str(obj))
-                if self.stroke:(polygon if self.win.clip.data['tool']=='Lazo' else line)(self.stroke,self.include)
+                if self.stroke and not self.win.paint_mode:(polygon if self.win.clip.data['tool']=='Lazo' else line)(self.stroke,self.include)
+            if self.stroke and self.win.paint_mode:
+                pen=QPen(QColor('#aa54ffd0' if self.win.paint_mode==1 else '#aaff497e'))
+                pen.setCapStyle(Qt.RoundCap)
+                pen.setWidthF(max(1,self.win.width_control.value()*r.width()/self.image.width()))
+                p.setPen(pen)
+                pts=QPolygonF([QPointF(r.x()+x*r.width()/self.image.width(),r.y()+y*r.height()/self.image.height()) for x,y in self.stroke])
+                p.drawPolyline(pts)
+                p.drawPoint(pts[0])
         p.end()
     def coords(self,e):
         at=e.position().toPoint() if hasattr(e,'position') else e.pos()
@@ -182,6 +194,12 @@ class Canvas(QWidget):
         if pt is None:return
         c=self.win.clip
         self.include=int(e.button()!=Qt.RightButton)
+        if self.win.paint_mode:
+            if self.win.view==0:self.win.set_view(2)
+            if self.win.busy:return
+            self.stroke=[pt]
+            self.update()
+            return
         if not self.win.picking and c.data['mode'] in motors.TRACK|{'Lazo fijo','Color'} and c.data['tool']!='Puntos':
             self.stroke=[pt]
             self.update()
@@ -197,6 +215,10 @@ class Canvas(QWidget):
         self.mouseMoveEvent(e)
         points=self.stroke
         self.stroke=[]
+        if self.win.paint_mode:
+            self.win.paint_at(points)
+            self.update()
+            return
         self.win.mark(*points[0],self.include,points if len(points)>=(3 if self.win.clip.data['tool']=='Lazo' else 2) else None)
         self.update()
 
@@ -227,6 +249,8 @@ class Strip(QWidget):
             p.setFont(QFont('Segoe UI',8))
             p.drawText(x+3,10,str(idx+1))
             if idx in c.data['marks']:p.fillRect(x,61,r.width(),3,QColor('#a290ff'))
+        for frame in set(c.data['marks'])|set(c.data['paint']):
+            p.fillRect(round((w-4)*frame/max(1,len(c.frames)-1)),1,4,8,QColor('#ffc76d' if frame in c.data['paint'] else '#b891ff'))
         x=round((w-4)*c.index/max(1,len(c.frames)-1))
         p.fillRect(x,1,2,65,QColor('#68f4ce'))
         p.fillRect(x-3,0,8,6,QColor('#68f4ce'))
@@ -239,7 +263,7 @@ class Strip(QWidget):
 
 def picker(parent=None):
     dlg=QDialog(parent)
-    dlg.setWindowTitle('FrameForge  ·  Modelos opcionales')
+    dlg.setWindowTitle(T('FrameForge  ·  Modelos opcionales'))
     dlg.setMinimumWidth(455)
     box=layout(dlg,pad=22,gap=12)
     label(box,'Modelos de seguimiento','mint')
@@ -285,6 +309,24 @@ def prepare_models(app):
     finally:progress.close()
 
 class Editor(QMainWindow):
+    def change_language(self,index):
+        if getattr(self,'tour',None):self.end_tour()
+        language.english=bool(index)
+        try:language.save()
+        except OSError as e:self.error(e)
+        for w in self.findChildren(QWidget):
+            source=w.property('sourceLabel')
+            if source and isinstance(w,(QLabel,QPushButton)) and w not in (self.project,self.status):
+                shortcut=w.shortcut() if isinstance(w,QPushButton) else None
+                w.setText(T(source))
+                if shortcut:w.setShortcut(shortcut)
+        self.loop.setText(T('Bucle'))
+        self.pause()
+        self.memory()
+        self.tab(self.page)
+        self.draw()
+        self.refresh()
+        self.status.setText(T('Listo'))
     def memory(self):
         free=motors.available_mb()
         info=[]
@@ -292,35 +334,210 @@ class Editor(QMainWindow):
             import psutil
             info.append(f'CPU {psutil.cpu_percent():.0f} %')
         except Exception:pass
-        if free:info.append(f'{free/1024:.1f} GB libres')
+        if free:info.append(f'{free/1024:.1f} GB '+T('libres'))
         self.resources.setText('   ·   '.join(info))
 
-    def guide(self):
+    def audio_dialog(self):
+        c=self.clip
+        if not c:return self.error('Importa una animación primero.')
+        self.pause()
         dlg=QDialog(self)
-        dlg.setWindowTitle('FrameForge  ·  Guía rápida')
-        dlg.resize(540,370)
-        box=layout(dlg,pad=22,gap=14)
-        pages={
-        '01    Importar y organizar':'Importa un video o una secuencia PNG. Usa un nombre distinto para cada animación. La tasa de importación decide cuántos cuadros se extraen. Los FPS de salida cambian la velocidad. Guarda el proyecto para continuar luego.',
-        '02    Seleccionar un objeto':'Elige Rápido. Arrastra por dentro del objeto con el botón izquierdo. Cruza los tonos que quieras incluir. El motor busca las zonas conectadas de color parecido. Prueba un umbral menor si invade el fondo. En SAM 2 el trazo se convierte en puntos guía. Usa el botón derecho para excluir zonas.',
-        '03    Revisar y seguir':'Comprueba la selección en un solo cuadro. Si se ve bien, pulsa Seguir objeto. Revisa el resultado en Transparencia. Si se pierde el objeto, añade una marca donde falla y repite. Para conservar partículas de un tono específico prueba Color y su paleta.',
-        '04    Elegir motor':'Rápido es útil con fondos contrastados. Color aplica una paleta a todos los cuadros. SAM 2 reconoce objetos complejos y puede tardar en CPU. EdgeTAM y XMem son experimentales. Descárgalos en Motores y descargas. Automático evita descargar modelos.',
-        '05    Exportar sin perder calidad':'Un atlas es una imagen con todos los cuadros en una cuadrícula. Original mantiene los píxeles aunque el archivo supere el límite elegido. Ajustar reduce las dimensiones solo si hace falta. Dividir genera varias páginas. El PNG conserva el alfa. Para Bedrock prueba primero Ajustar y comprueba el resultado en el dispositivo de destino.'}
-        pick=combo(box,list(pages))
-        body=label(box,next(iter(pages.values())),'',True)
-        body.setMinimumHeight(170)
-        pick.currentTextChanged.connect(lambda t:body.setText(pages[t]))
-        bar=row(box)
-        button(bar,'Siguiente',lambda:pick.setCurrentIndex((pick.currentIndex()+1)%pick.count()),'purple')
-        button(bar,'Entendido',dlg.accept,'plain')
+        dlg.setWindowTitle(T('Audio de la animación'))
+        dlg.setMinimumWidth(430)
+        box=layout(dlg,pad=20,gap=12)
+        label(box,c.data['name'],'title')
+        path=c.path/'sound.wav'
+        label(box,'Audio incluido en el proyecto' if path.exists() else 'Sin audio','mint')
+        label(box,'Importa un sonido o extrae el audio de un video. Se reproducirá una vez por activación.','dim',True)
+        def load():
+            file=QFileDialog.getOpenFileName(dlg,T('Importar sonido'),'', 'Audio / Video (*.wav *.ogg *.flac *.mp3 *.aac *.m4a *.mp4 *.webm *.mkv *.mov)')[0]
+            if not file:return
+            self.stop_audio()
+            dlg.accept()
+            def done(_):
+                self.dirty()
+                self.audio_dialog()
+            self.job(lambda:studio.import_sound(c,file,self.cancel),done)
+        button(box,'Cambiar sonido' if path.exists() else 'Importar sonido',load,'purple')
+        if path.exists():
+            for key,title,hi in [('volume','Volumen (%)',100),('delay','Retraso (ms)',60000)]:
+                line=row(box)
+                label(line,title)
+                w=QSpinBox()
+                w.setRange(0,hi)
+                w.setValue(c.data[key])
+                line.addWidget(w)
+                def update(value,key=key):
+                    self.stop_audio()
+                    c.data[key]=value
+                    self.dirty()
+                w.valueChanged.connect(update)
+            bar=row(box)
+            button(bar,'Escuchar',lambda:self.start_audio(0))
+            button(bar,'Detener',self.stop_audio)
+            def remove():
+                self.stop_audio()
+                path.unlink(missing_ok=True)
+                self.dirty()
+                dlg.accept()
+            button(box,'Quitar sonido',remove,'plain')
+        button(box,'Listo',dlg.accept,'primary')
         show_dialog(dlg)
-
+        self.stop_audio()
+    def stop_audio(self):
+        self.audio_id=getattr(self,'audio_id',0)+1
+        if getattr(self,'audio_open',False):
+            import ctypes
+            ctypes.windll.winmm.mciSendStringW('close ffclip',None,0,0)
+            self.audio_open=False
+    def start_audio(self,ms):
+        self.stop_audio()
+        c=self.clip
+        if not c or not (c.path/'sound.wav').exists():return
+        ticket=self.audio_id
+        def play():
+            if self.audio_id!=ticket:return
+            if sys.platform!='win32':
+                self.status.setText(T('La escucha requiere Windows.'))
+                return
+            import ctypes
+            send=ctypes.windll.winmm.mciSendStringW
+            path=c.path/'sound.wav'
+            if send(f'open "{path}" type waveaudio alias ffclip',None,0,0):
+                self.status.setText(T('No se pudo abrir el audio.'))
+                return
+            self.audio_open=True
+            send('set ffclip time format milliseconds',None,0,0)
+            send('setaudio ffclip volume to '+str(c.data['volume']*10),None,0,0)
+            send('play ffclip from '+str(max(0,ms-c.data['delay'])),None,0,0)
+        QTimer.singleShot(max(0,c.data['delay']-ms),play)
+    def retouch(self,kind):
+        if not self.clip:return
+        self.pause()
+        self.paint_mode=kind
+        self.picking=False
+        for i,b in enumerate(self.paint_buttons):b.setChecked(i==kind)
+        self.width_control.setEnabled(bool(kind))
+        self.canvas.stroke=[]
+        if kind and self.clip:self.set_view(2)
+        else:self.draw()
+    def paint_at(self,points):
+        c=self.clip
+        if self.busy:return
+        if self.pending:
+            self.note.setText(T('Pulsa F5 o procesa primero para retocar la máscara.'))
+            return
+        c.data['paint'].setdefault(c.index,[]).append([self.paint_mode==1,self.width_control.value(),points])
+        self.dirty()
+        self.draw()
+    def undo_paint(self):
+        c=self.clip
+        if not c:return
+        edits=c.data['paint'].get(c.index,[])
+        if edits:
+            edits.pop()
+            if not edits:c.data['paint'].pop(c.index)
+            self.dirty()
+            self.draw()
+    def anchors(self):
+        c=self.clip
+        if not c:return
+        self.pause()
+        if c.data['mode'] not in motors.TRACK|{'Lazo fijo'}:return self.error('Elige Rápido, IA o Lazo fijo para usar cuadros guía. Color usa una paleta global.')
+        self.retouch(0)
+        dlg=QDialog(self)
+        dlg.setMinimumSize(430,380)
+        dlg.setWindowTitle(T('Cuadros guía'))
+        box=layout(dlg,pad=18)
+        label(box,'Selecciona varios cuadros con Ctrl o Mayús. Copia tus marcas si el objeto sigue en el mismo lugar, o abre cada cuadro y corrígelas.','dim',True)
+        items=QListWidget()
+        items.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        box.addWidget(items)
+        for i in range(len(c.frames)):
+            marks=c.data['marks'].get(i,[])
+            items.addItem(f'{i+1:04d}     {i/c.data["fps"]:.2f} s'+('     ◆ '+T('Marcas')+f'  {len(marks)}' if marks else ''))
+        items.setCurrentRow(c.index)
+        def accept():
+            dlg.accept()
+            self.seek(items.currentRow())
+            self.set_view(0)
+        items.itemDoubleClicked.connect(lambda *_:accept())
+        def copy_marks():
+            import copy
+            marks=c.data['marks'].get(c.index)
+            if not marks:return self.error('Marca el objeto en el cuadro actual primero.')
+            ids=[items.row(x) for x in items.selectedItems() if items.row(x)!=c.index]
+            if not ids:return self.error('Selecciona uno o más cuadros de destino.')
+            if any(c.data['marks'].get(i) for i in ids) and not self.ask('¿Reemplazar las marcas existentes en los cuadros seleccionados?'):return
+            for i in ids:c.data['marks'][i]=copy.deepcopy(marks)
+            c.mask=False
+            self.invalidate()
+            dlg.accept()
+        button(box,'Copiar marcas actuales a la selección',copy_marks,'purple')
+        button(box,'Ir al cuadro',accept,'primary')
+        show_dialog(dlg)
+    def guide(self):
+        if getattr(self,'tour',None):self.end_tour()
+        self.pause()
+        self.steps=[
+        (self.import_button,'Importa tu video aquí. También puedes abrir una secuencia de PNG con el botón de abajo.'),
+        (self.tabs[0],'En Recorte elige Color para quitar tonos, Original para conservar el PNG o Rápido para marcar una región. El seguimiento es opcional.'),
+        (self.canvas,'Con Seleccionar activo, arrastra dentro del objeto. El botón derecho excluye. En Color, el trazo recoge tonos de la imagen.'),
+        (self.anchor_button,'Marca el mismo objeto en diferentes momentos. Aquí puedes copiar las marcas a varios cuadros y volver a cada uno para corregirlas.'),
+        (self.preview_button,'Prueba solo este cuadro con F5. Revisa Transparencia y Máscara antes de procesar todo.'),
+        (self.processbtn,'Procesa la animación. Con seguimiento apagado, la selección queda fija hasta el próximo cuadro guía.'),
+        (self.paint_buttons[1],'El pincel restaura píxeles originales. El borrador los oculta solo en este cuadro. Cambia el diámetro a la derecha.'),
+        (self.audio_button,'Añade un sonido y ajusta su retraso. Escúchalo con la animación usando la barra espaciadora.'),
+        (self.tabs[2],'Configura el tamaño y el activador del HUD. Cada animación debe tener un nombre distinto.'),
+        (self.export_button,'Para imagen y sonido elige Bedrock y marca Crear complemento. Activa ambos paquetes y ejecuta la función de funciones.txt desde el chat.')]
+        self.tour=QFrame(self)
+        self.tour.setStyleSheet('QFrame#walk{background:#191e30;border:2px solid #63edcf;border-radius:12px}')
+        self.tour.setObjectName('walk')
+        self.tour.setFixedWidth(365)
+        box=layout(self.tour,pad=16,gap=10)
+        self.count_step=label(box,'','mint')
+        self.step_text=label(box,'','',True)
+        bar=row(box)
+        button(bar,'Salir',self.end_tour,'plain')
+        self.backbtn=button(bar,'Atrás',lambda:self.show_step(self.step-1))
+        self.nextbtn=button(bar,'Siguiente',lambda:self.show_step(self.step+1),'primary')
+        self.focus_ring=QFrame(self)
+        self.focus_ring.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.focus_ring.setStyleSheet('background:transparent;border:3px solid #60edca;border-radius:7px')
+        self.show_step(0)
+    def end_tour(self):
+        for w in (self.tour,self.focus_ring):
+            w.hide()
+            w.deleteLater()
+        self.tour=None
+    def show_step(self,i):
+        if i>=len(self.steps):return self.end_tour()
+        self.step=i
+        target,txt=self.steps[i]
+        self.count_step.setText(T('Guía')+f'    {i+1} / {len(self.steps)}')
+        self.step_text.setText(T(txt))
+        self.backbtn.setEnabled(i>0)
+        self.nextbtn.setText(T('Finalizar' if i+1==len(self.steps) else 'Siguiente'))
+        self.tour.show()
+        self.tour.adjustSize()
+        rect=QRect(target.mapTo(self,QPoint()),target.size()).adjusted(-3,-3,3,3)
+        self.focus_ring.setGeometry(rect)
+        self.focus_ring.show()
+        self.focus_ring.raise_()
+        x=max(6,min(self.width()-371,rect.center().x()-182))
+        y=rect.bottom()+10
+        if y+self.tour.height()>self.height():y=rect.top()-self.tour.height()-10
+        self.tour.move(x,max(5,y))
+        self.tour.raise_()
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if getattr(self,'tour',None):self.show_step(self.step)
     def models(self):
         keys=picker(self)
         if keys=='switch':return self.switch()
         if not keys:return
         if not importlib.util.find_spec('sam2'):return self.switch()
-        self.job(lambda:[motors.install(k,self.cancel,self.report) for k in keys],lambda _:self.status.setText('Modelos preparados'))
+        self.job(lambda:[motors.install(k,self.cancel,self.report) for k in keys],lambda _:self.status.setText(T('Modelos preparados')))
 
     def resolve(self,c,preview):
         d=dict(c.data,mode=motors.choose(c.data,self.profile,len(c.frames)))
@@ -347,6 +564,7 @@ class Editor(QMainWindow):
         self.clip=None
         self.path=None
         self.modified=False
+        self.paint_mode=0
         self.view=0
         self.pending=False
         self.busy=False
@@ -372,22 +590,26 @@ class Editor(QMainWindow):
         brand=label(head,'')
         brand.setPixmap(self.windowIcon().pixmap(37,37))
         label(head,'FrameForge','title')
-        label(head,'STUDIO   /   2.2','mint')
+        label(head,'STUDIO   /   2.3','mint')
         head.addSpacing(15)
         button(head,'Nuevo',self.new,'plain','Ctrl+N')
         button(head,'Abrir',self.open_project,'plain','Ctrl+O')
         button(head,'Guardar',self.save,'plain','Ctrl+S')
         button(head,'Guardar como…',lambda:self.save(True),'plain','Ctrl+Shift+S')
         head.addStretch()
+        self.locale=combo(head,['Español','English'])
+        self.locale.setFixedWidth(102)
+        self.locale.setCurrentIndex(int(language.english))
+        self.locale.currentIndexChanged.connect(self.change_language)
         button(head,'Guía  F1',self.guide,'plain','F1')
         self.updatebutton=button(head,'Actualizaciones',self.check,'plain')
-        button(head,'Exportar  ↗',self.export,'primary','Ctrl+E')
+        self.export_button=button(head,'Exportar  ↗',self.export,'primary','Ctrl+E')
         middle=row(shell,10)
         shell.setStretch(1,1)
         left=panel(middle,223)
         label(left,'PROYECTO','cap')
         self.project=label(left,'Sin guardar','title')
-        button(left,'＋   Importar video',self.add,'purple','Ctrl+I')
+        self.import_button=button(left,'＋   Importar video',self.add,'purple','Ctrl+I')
         button(left,'Secuencia PNG',lambda:self.add(True))
         button(left,'Abrir .mcpack',self.import_pack,'plain')
         left.addSpacing(5)
@@ -396,6 +618,7 @@ class Editor(QMainWindow):
         self.items.setIconSize(QSize(50,40))
         self.items.currentRowChanged.connect(self.select)
         left.addWidget(self.items,1)
+        self.audio_button=button(left,'♫   Audio',self.audio_dialog)
         button(left,'Quitar animación',self.remove,'plain')
         button(left,'Motores y descargas',self.models,'purple')
         center=layout(gap=6)
@@ -407,13 +630,27 @@ class Editor(QMainWindow):
             b.setCheckable(True)
             self.views.append(b)
         self.views[0].setChecked(True)
+        tools=row(center,4)
+        self.paint_buttons=[]
+        for k,t in enumerate(['Seleccionar','Pincel','Borrador']):
+            b=button(tools,t,lambda k=k:self.retouch(k),'plain')
+            b.setCheckable(True)
+            self.paint_buttons.append(b)
+        self.paint_buttons[0].setChecked(True)
+        self.width_control=QSpinBox()
+        self.width_control.setRange(1,512)
+        self.width_control.setValue(24)
+        self.width_control.setSuffix(' px')
+        self.width_control.setEnabled(False)
+        tools.addWidget(self.width_control)
+        button(tools,'↶',self.undo_paint,'plain','Ctrl+Z').setToolTip(T('Deshacer retoque'))
         self.canvas=Canvas(self)
         center.addWidget(self.canvas,1)
         self.note=label(center,'Importa un clip para comenzar.','mint')
         self.note.setMinimumWidth(0)
         self.note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         acts=row(center)
-        button(acts,'Vista previa   F5',self.preview,'','F5')
+        self.preview_button=button(acts,'Vista previa   F5',self.preview,'','F5')
         self.processbtn=button(acts,'Procesar video',self.process,'primary','Ctrl+Return')
         right=panel(middle,296,pad=10)
         label(right,'INSPECTOR','cap')
@@ -435,7 +672,8 @@ class Editor(QMainWindow):
         button(bar,'−1',lambda:self.seek(self.clip.index-1) if self.clip else None,'plain')
         self.play=button(bar,'▶   Reproducir',self.toggle,'','Space')
         button(bar,'+1',lambda:self.seek(self.clip.index+1) if self.clip else None,'plain')
-        self.loop=QCheckBox('Bucle')
+        self.anchor_button=button(bar,'◆  Cuadros guía',self.anchors,'plain')
+        self.loop=QCheckBox(T('Bucle'))
         bar.addWidget(self.loop)
         self.slider=QSlider(Qt.Horizontal)
         self.slider.valueChanged.connect(self.seek)
@@ -474,7 +712,7 @@ class Editor(QMainWindow):
             return
         d=c.data
         c.last_name=d['name']
-        self.processbtn.setText('Seguir objeto' if d['mode'] in motors.TRACK else 'Procesar video')
+        self.processbtn.setText(T(('Seguir objeto' if d['track'] else 'Aplicar cuadros guía') if d['mode'] in motors.TRACK else 'Ver original' if d['mode']=='Original' else 'Aplicar recorte'))
         def change(key,value):
             if self.clip is not c or value==d[key]:return
             d[key]=value
@@ -488,7 +726,12 @@ class Editor(QMainWindow):
             if key=='fps':
                 self.pause()
                 self.draw()
+            if key=='track':
+                c.mask=False
+                self.invalidate()
+                QTimer.singleShot(0,lambda:self.tab(0))
             if key in ['mode','device','model','analysis','threshold']:c.mask=False
+            if key in ('mode','tool') and self.paint_mode:self.retouch(0)
             if key=='mode':
                 d['device']='auto'
                 d['tool']='Lazo' if value=='Lazo fijo' else 'Trazo'
@@ -527,9 +770,13 @@ class Editor(QMainWindow):
             field('name','Nombre de animación')
             number('fps','FPS de salida',0.1,240,True)
             options('mode','Motor de recorte',motors.MODES)
+            if d['mode'] in motors.TRACK:
+                options('track','Movimiento',{True:'Seguir objeto',False:'Fijo entre cuadros guía'})
+            elif d['mode']=='Color':
+                label(box,'Sin seguimiento · La paleta se aplica a todo el clip.','mint',True)
             if d['mode']=='Auto':
                 active=motors.choose(d,self.profile,len(c.frames))
-                label(box,'Selección automática  ·  '+('Rápido' if active=='Ligero' else active),'mint',True)
+                label(box,T('Selección automática')+'  ·  '+(T('Rápido') if active=='Ligero' else active),'mint',True)
             if d['mode'] in motors.TRACK|{'Lazo fijo','Color'}:
                 choices={'Trazo':'Trazo interior','Puntos':'Puntos','Lazo':'Contorno cerrado'}
                 if d['mode']=='Lazo fijo':choices.pop('Trazo')
@@ -558,7 +805,7 @@ class Editor(QMainWindow):
                 self.obj.setValue(getattr(c,'obj',1))
                 self.obj.valueChanged.connect(lambda v:setattr(c,'obj',v))
                 r.addWidget(self.obj)
-                label(box,'Marca un solo cuadro y pulsa Seguir objeto. El motor seguirá el objeto hacia adelante y atrás. F5 prueba este cuadro.','dim',True)
+                label(box,'Marca el mismo objeto en uno o más cuadros. F5 prueba el cuadro actual.','dim',True)
 
             elif d['mode']=='Color':
                 options('action','Acción',{'Quitar':'Quitar tonos','Conservar':'Conservar tonos'})
@@ -593,7 +840,7 @@ class Editor(QMainWindow):
                     label(box,'Pulsa el color para editarlo o su acción para invertirla. La última regla tiene prioridad.','dim',True)
                 if d['mode']=='Color':
                     label(box,'Solo Conservar aísla los tonos elegidos. Si añades Quitar se parte del original.','dim',True)
-                button(box,'Fondo base  ·  #%02X%02X%02X'%tuple(d['color']),lambda:self.choose_color(-1),'plain')
+                button(box,T('Fondo base')+'  ·  #%02X%02X%02X'%tuple(d['color']),lambda:self.choose_color(-1),'plain')
             number('threshold','Umbral',0,255)
             number('softness','Suavidad',0,255)
             number('grow','Expandir (px)',-15,15)
@@ -604,11 +851,17 @@ class Editor(QMainWindow):
             button(box,'Restablecer HUD  ·  100 %',self.fullscreen,'purple')
             options('fit','Encuadre',{False:'Llenar toda la pantalla',True:'Mantener proporción'})
             field('token','Activador del título')
-            cb=QCheckBox('Prefijo del HUD original')
+            cb=QCheckBox(T('Prefijo del HUD original'))
             cb.setChecked(d['legacy'])
             cb.toggled.connect(lambda state:change('legacy',state))
             box.addWidget(cb)
             button(box,'Copiar comando',self.copy_command)
+            def copy_fn():
+                try:key=studio.slug(c.data['name'])
+                except ValueError as exc:return self.error(exc)
+                QApplication.clipboard().setText('/function ff/'+key)
+                self.status.setText(T('Función copiada. Requiere activar el complemento.'))
+            button(box,'Copiar función con audio',copy_fn,'plain')
             number('edge','Lado máx.¹',0,4096)
             number('columns','Columnas',1,128)
             number('scale','Escala (%)',1,300)
@@ -632,7 +885,7 @@ class Editor(QMainWindow):
     def copy_command(self):
         try:QApplication.clipboard().setText(studio.command(self.clip.data))
         except ValueError as e:return self.error(e)
-        self.status.setText('Comando copiado con el espaciado exacto.')
+        self.status.setText(T('Comando copiado con el espaciado exacto.'))
     def dirty(self):
         self.modified=True
         self.project.setText((self.path.stem[:17] if self.path else 'Sin guardar')+'  •')
@@ -641,14 +894,17 @@ class Editor(QMainWindow):
         self.items.clear()
         for c in self.clips:
             if not hasattr(c,'icon'):c.icon=QIcon(thumb(c.frames[len(c.frames)//2],(60,50)))
-            entry=QListWidgetItem(c.icon,c.data['name']+'\n'+str(len(c.frames))+' cuadros')
+            entry=QListWidgetItem(c.icon,c.data['name']+'\n'+str(len(c.frames))+(' frames' if language.english else ' cuadros'))
             entry.setToolTip(c.data['name'])
             self.items.addItem(entry)
         self.items.setCurrentRow(self.clips.index(self.clip) if self.clip else -1)
         self.items.blockSignals(False)
-        self.total.setText('ANIMACIONES   /   '+str(len(self.clips)))
+        self.total.setText(('ANIMATIONS   /   ' if language.english else 'ANIMACIONES   /   ')+str(len(self.clips)))
     def select(self,index):
         self.pause()
+        self.paint_mode=0
+        self.width_control.setEnabled(False)
+        for n,b in enumerate(self.paint_buttons):b.setChecked(n==0)
         self.picking=False
         self.canvas.stroke=[]
         self.clip=self.clips[index] if 0<=index<len(self.clips) else None
@@ -666,10 +922,10 @@ class Editor(QMainWindow):
             self.select(0)
             shutil.rmtree(c.path,ignore_errors=True)
             self.dirty()
-    def ask(self,msg):return QMessageBox.question(self,'FrameForge Studio',msg,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes
+    def ask(self,msg):return QMessageBox.question(self,'FrameForge Studio',T(msg),QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes
     def error(self,e):
-        self.status.setText('Revisa los ajustes y vuelve a intentarlo.')
-        QMessageBox.warning(self,'FrameForge Studio',str(e)[:900])
+        self.status.setText(T('Revisa los ajustes y vuelve a intentarlo.'))
+        QMessageBox.warning(self,'FrameForge Studio',T(str(e))[:900])
     def discard(self):return not self.modified or self.ask('Hay cambios sin guardar. ¿Continuar y descartarlos?')
     def new(self):
         if self.discard():self.replace([],None)
@@ -681,7 +937,7 @@ class Editor(QMainWindow):
         self.project.setText(path.stem[:17] if path else 'Sin guardar')
         self.select(0)
     def import_pack(self):
-        file=QFileDialog.getOpenFileName(self,'Importar HUD de FrameForge','','Resource pack (*.mcpack)')[0]
+        file=QFileDialog.getOpenFileName(self,T('Importar HUD de FrameForge'),'','Resource pack (*.mcpack)')[0]
         if not file:return
         def done(clips):
             start=len(self.clips)
@@ -691,13 +947,13 @@ class Editor(QMainWindow):
             self.dirty()
         self.job(lambda:studio.import_pack(file,self.base,self.cancel,self.report),done)
     def open_project(self):
-        file=QFileDialog.getOpenFileName(self,'Abrir proyecto','','FrameForge (*.ffproj)')[0]
+        file=QFileDialog.getOpenFileName(self,T('Abrir proyecto'),'','FrameForge (*.ffproj)')[0]
         if file and self.discard():self.job(lambda:studio.load(file,self.base,self.cancel,self.report),lambda result:self.replace(result,Path(file)))
     def save(self,as_new=False):
         if not self.clips:return self.error('Importa una animación primero.')
         path=self.path
         if as_new or not path:
-            file=QFileDialog.getSaveFileName(self,'Guardar proyecto','Proyecto.ffproj','FrameForge (*.ffproj)')[0]
+            file=QFileDialog.getSaveFileName(self,T('Guardar proyecto'),'Proyecto.ffproj','FrameForge (*.ffproj)')[0]
             if not file:return
             path=Path(file)
             if path.suffix.lower()!='.ffproj':path=Path(file+'.ffproj')
@@ -718,12 +974,12 @@ class Editor(QMainWindow):
     def add(self,png=False,files=None):
         if self.busy:return
         if not files:
-            files=QFileDialog.getOpenFileNames(self,'Secuencia PNG' if png else 'Importar video','','PNG (*.png)' if png else 'Videos (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.gif)')[0]
+            files=QFileDialog.getOpenFileNames(self,T('Secuencia PNG' if png else 'Importar video'),'','PNG (*.png)' if png else 'Videos (*.mp4 *.mkv *.mov *.webm *.avi *.m4v *.gif)')[0]
         if not files:return
         if not png and len(files)>1:return self.error('Importa un video a la vez. Para una secuencia selecciona solo PNG.')
         if png:files=sorted(files,key=lambda s:[int(a) if a.isdigit() else a.lower() for a in re.split(r'(\d+)',s)])
         dialog=QDialog(self)
-        dialog.setWindowTitle('Nueva animación')
+        dialog.setWindowTitle(T('Nueva animación'))
         dialog.setMinimumWidth(375)
         box=layout(dialog,pad=20)
         label(box,'Importar animación','title')
@@ -779,23 +1035,26 @@ class Editor(QMainWindow):
             self.dirty()
         self.job(work,done)
     def pause(self):
+        self.stop_audio()
         self.timer.stop()
-        self.play.setText('▶   Reproducir')
+        self.play.setText(T('▶   Reproducir'))
     def toggle(self):
         if not self.clip:return
         if self.timer.isActive():self.pause()
         else:
             if self.clip.index==len(self.clip.frames)-1:self.seek(0)
-            self.play.setText('Ⅱ   Pausar')
+            self.play.setText(T('Ⅱ   Pausar'))
+            self.start_audio(round(self.clip.index*1000/self.clip.data['fps']))
             self.timer.start(max(1,round(1000/self.clip.data['fps'])))
     def advance(self):
         if self.clip.index+1>=len(self.clip.frames) and not self.loop.isChecked():return self.pause()
-        self.seek((self.clip.index+1)%len(self.clip.frames))
-    def seek(self,pos):
+        self.seek((self.clip.index+1)%len(self.clip.frames),True)
+    def seek(self,pos,playing=False):
         if not self.clip:return
         self.canvas.stroke=[]
         self.clip.index=min(len(self.clip.frames)-1,max(0,pos))
         self.slider.blockSignals(True)
+        if self.timer.isActive() and (not playing or self.clip.index==0):self.start_audio(round(self.clip.index*1000/self.clip.data['fps']))
         self.slider.setValue(self.clip.index)
         self.slider.blockSignals(False)
         self.draw()
@@ -804,16 +1063,16 @@ class Editor(QMainWindow):
         for j,b in enumerate(self.views):b.setChecked(i==j)
         self.draw()
         c=self.clip
-        if c and self.pending and (c.data['mode']=='Color' or c.mask or (c.data['mode']=='Lazo fijo' and c.data['marks']) or c.data['marks'].get(c.index)):self.preview()
+        if c and self.pending and (c.data['mode']=='Color' or c.mask or ((c.data['mode']=='Lazo fijo' or not c.data['track']) and c.data['marks']) or c.data['marks'].get(c.index)):self.preview()
     def draw(self):
         c=self.clip
         self.strip.update()
         if not c:
             self.canvas.image=None
             self.canvas.update()
-            self.note.setText('Importa un clip para comenzar.')
-            self.clock.setText('00:00.000')
-            self.indexlabel.setText('0 / 0')
+            self.note.setText(T('Importa un clip para comenzar.'))
+            self.clock.setText(T('00:00.000'))
+            self.indexlabel.setText(T('0 / 0'))
             return
         idx=c.index
         sec=idx/c.data['fps']
@@ -831,10 +1090,12 @@ class Editor(QMainWindow):
             if c.result:
                 with Image.open(c.result[idx]) as file:im=file.convert('RGBA')
             elif sample:im=c.preview[1]
+            im=studio.corrected(c,idx,im)
             if self.view==1:im=Image.composite(Image.blend(orig,Image.new('RGBA',im.size,'#04ffb3'),.48),orig,im.getchannel('A'))
             if self.view==3:im=im.getchannel('A').convert('RGBA')
         msg='Mostrando original · Marca el objeto y pulsa F5' if self.pending else 'Listo para exportar' if ready else 'Prueba de un cuadro' if sample else 'Clic para añadir un tono' if c.data['mode']=='Color' else 'Arrastra para incluir  ·  Derecho para excluir'
-        self.note.setText(f'  {im.width} × {im.height}   /   {msg}')
+        if self.paint_mode and not self.pending:msg='Retoque local · Solo este cuadro · Ctrl+Z para deshacer'
+        self.note.setText(f'  {im.width} × {im.height}   /   '+T(msg))
         self.canvas.image=pix(im)
         self.canvas.update()
     def invalidate(self):
@@ -846,6 +1107,7 @@ class Editor(QMainWindow):
         self.dirty()
         self.draw()
     def sample(self):
+        self.retouch(0)
         self.pause()
         self.picking=True
         self.set_view(0)
@@ -915,6 +1177,21 @@ class Editor(QMainWindow):
                 c.preview=(index,image)
                 self.set_view(self.view or 1)
             return self.job(render_cached,cached_ready)
+        if d['mode'] in motors.TRACK and not d['track'] and not marks and d['marks']:
+            anchor=max((i for i in d['marks'] if i<=c.index),default=min(d['marks']))
+            settings=self.resolve(c,True)
+            if settings is None:return
+            index=c.index
+            def held():
+                with tempfile.TemporaryDirectory() as temp:
+                    root=Path(temp)
+                    motors.run([c.frames[anchor]],{0:d['marks'][anchor]},root/'m',settings,self.cancel,self.report)
+                    engine.render([c.frames[index]],root/'m',root/'out',settings,self.cancel,self.report)
+                    with Image.open(root/'out'/'000000.png') as im:return im.convert('RGBA')
+            def held_done(image):
+                c.preview=(index,image)
+                self.set_view(self.view or 1)
+            return self.job(held,held_done)
         if d['mode']=='Lazo fijo' and not marks and d['marks']:
             keys=sorted(d['marks'])
             marks=d['marks'][max((i for i in keys if i<=c.index),default=keys[0])]
@@ -922,7 +1199,7 @@ class Editor(QMainWindow):
         def done(im):
             c.preview=(c.index,im)
             self.set_view(self.view or 1)
-            if not im.getchannel('A').getbbox():self.note.setText('Selección vacía. Revisa los puntos o el umbral.')
+            if not im.getchannel('A').getbbox():self.note.setText(T('Selección vacía. Revisa los puntos o el umbral.'))
         d=self.resolve(c,True)
         if d is None:return
         self.job(lambda:engine.preview_frame(c.frames[c.index],marks,d,d['model'],d['device'],self.cancel,self.report),done)
@@ -961,7 +1238,7 @@ class Editor(QMainWindow):
         if not self.clip:return self.error('Importa una animación primero.')
         self.pause()
         dlg=QDialog(self)
-        dlg.setWindowTitle('Exportar')
+        dlg.setWindowTitle(T('Exportar'))
         dlg.setMinimumWidth(486)
         box=layout(dlg,pad=20,gap=10)
         label(box,'Exportar animación','title')
@@ -972,6 +1249,8 @@ class Editor(QMainWindow):
         formats=['Bedrock','PNG','GIF','WebM','Spritesheet','Minecraft']
         fmt=combo(box,['Minecraft Bedrock  ·  HUD + .mcpack','PNG  ·  Secuencia','GIF  ·  Animación','WebM  ·  VP9 alfa','Spritesheet  ·  PNG + JSON','Minecraft Java  ·  PNG + .mcmeta'])
         scope=combo(box,['Animación seleccionada','Todas las animaciones','Solo muerte · HUD antiguo'])
+        audio=QCheckBox()
+        box.addWidget(audio)
         qlabel=label(box,'Calidad del spritesheet','cap')
         quality=combo(box,['Ajustar al límite · un PNG','Original 100 % · un PNG automático','Original 100 % · usar mis columnas','Original 100 % · dividir en páginas'])
         qualities=['fit','native','fixed','pages']
@@ -980,7 +1259,7 @@ class Editor(QMainWindow):
         limit.setCurrentIndex(2)
         columns=QSpinBox()
         columns.setRange(1,128)
-        columns.setPrefix('Columnas   ')
+        columns.setPrefix(T('Columnas')+'   ')
         columns.setValue(self.clip.data['columns'])
         box.addWidget(columns)
         def configured(c):
@@ -990,6 +1269,8 @@ class Editor(QMainWindow):
         def info(*_):
             i=fmt.currentIndex()
             grid=i in (0,4)
+            audio.setVisible(i==0 or (i==3 and (self.clip.path/'sound.wav').exists()))
+            audio.setText(T('Crear complemento con funciones y audio' if i==0 else 'Incluir sonido en WebM'))
             scope.setVisible(i==0)
             qlabel.setVisible(grid)
             quality.setVisible(grid)
@@ -1000,7 +1281,7 @@ class Editor(QMainWindow):
             limit.setVisible(grid or i==5)
             llabel.setVisible(grid or i==5)
             cap=int(limit.currentText())
-            tip.setText('')
+            tip.setText(T(''))
             if grid:
                 chosen=self.clips if i==0 and scope.currentIndex()==1 else [self.clip]
                 if q=='pages':
@@ -1010,18 +1291,18 @@ class Editor(QMainWindow):
                     y=cap//h
                     if x*y:
                         hint.setText(f'{(n+x*y-1)//(x*y)} PNG · hasta {x*w} × {min(y,(n+x-1)//x)*h} px · cuadros de {w} × {h} px')
-                        tip.setText('El archivo JSON indica la página y la posición de cada cuadro.')
-                    else:hint.setText('Un solo cuadro supera el límite. Sube el máximo o usa Ajustar.')
+                        tip.setText(T('El archivo JSON indica la página y la posición de cada cuadro.'))
+                    else:hint.setText(T('Un solo cuadro supera el límite. Sube el máximo o usa Ajustar.'))
                     return
                 try:
                     reports=[studio.resolution(configured(c) if q=='fixed' else c,cap,q) for c in chosen]
                     details='\n'.join(t for t,_ in reports[:3])
                     if len(reports)>3:details+=f'\n+ {len(reports)-3} más'
                     hint.setText(details)
-                    if q=='fit':tip.setText('Se reducirá la resolución. Usa Original para evitarlo.' if any(r for _,r in reports) else 'Cabe sin reducir. PNG conserva todos los píxeles.')
-                    else:tip.setText('El límite sirve de referencia. El PNG puede superarlo. Algunas GPU o juegos no podrán abrir texturas muy grandes.')
+                    if q=='fit':tip.setText(T('Se reducirá la resolución. Usa Original para evitarlo.' if any(r for _,r in reports) else 'Cabe sin reducir. PNG conserva todos los píxeles.'))
+                    else:tip.setText(T('El límite sirve de referencia. El PNG puede superarlo. Algunas GPU o juegos no podrán abrir texturas muy grandes.'))
                 except ValueError as e:hint.setText(str(e))
-            else:hint.setText(['','Un PNG por cuadro, numerado en orden.','GIF utiliza transparencia binaria.','Video sin audio con transparencia.','','Textura vertical. Minecraft admite hasta 20 cuadros por segundo.'][i])
+            else:hint.setText(T(['','Un PNG por cuadro, numerado en orden.','GIF utiliza transparencia binaria.','Video con transparencia y sonido opcional.','','Textura vertical. Minecraft admite hasta 20 cuadros por segundo.'][i]))
         columns.valueChanged.connect(info)
         for ctrl in [scope,limit,fmt,quality]:ctrl.currentIndexChanged.connect(info)
         info()
@@ -1050,22 +1331,26 @@ class Editor(QMainWindow):
                 if warnings and not self.ask('Revisa el tamaño. Una textura grande puede no abrir en el juego o en tu GPU.\n\n'+'\n'.join(warnings[:4])+'\n¿Continuar?'):return
         except ValueError as e:return self.error(e)
         if kind=='Minecraft' and self.clip.data['fps']>20 and not self.ask('Se reproducirá más lento a 20 FPS. ¿Continuar?'):return
-        parent=QFileDialog.getExistingDirectory(self,'Destino')
+        parent=QFileDialog.getExistingDirectory(self,T('Destino'))
         if not parent:return
         text=name.text()
         cap=int(limit.currentText())
         def done(path):
-            self.status.setText('Exportado en '+str(path))
+            self.status.setText(T('Exportado en')+' '+str(path))
             if self.ask('Exportación terminada. ¿Abrir la carpeta?'):QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-        self.job(lambda:studio.export(clips,parent,text,kind,cap,self.cancel,self.report,q),done)
+        use_audio=audio.isChecked() and kind in ('WebM','Bedrock')
+        if use_audio and kind=='Bedrock' and not any((c.path/'sound.wav').exists() for c in clips):
+            if not self.ask('No hay audio. ¿Crear el complemento solo con funciones visuales?'):return
+        self.job(lambda:studio.export(clips,parent,text,kind,cap,self.cancel,self.report,q,use_audio),done)
     def report(self,n,msg):self.queue.put(('progress',n,msg))
     def job(self,fn,done,canstop=True):
         if self.busy:return
         self.pause()
         self.busy=True
         self.cancel.clear()
+        if getattr(self,'tour',None):self.end_tour()
         self.workspace.setEnabled(False)
-        self.status.setText('Preparando…')
+        self.status.setText(T('Preparando…'))
         self.progress.setValue(0)
         self.stop.setVisible(canstop)
         def worker():
@@ -1091,14 +1376,14 @@ class Editor(QMainWindow):
                 self.busy=False
                 self.progress.setValue(100 if event=='done' else 0)
                 if event=='done':
-                    self.status.setText('Listo')
+                    self.status.setText(T('Listo'))
                     a(b)
-                elif isinstance(b,engine.Cancelled):self.status.setText('Operación cancelada.')
+                elif isinstance(b,engine.Cancelled):self.status.setText(T('Operación cancelada.'))
                 else:self.error(b)
     def check(self,auto=False):
         if self.checking:return
         self.checking=True
-        self.updatebutton.setText('Buscando…')
+        self.updatebutton.setText(T('Buscando…'))
         def worker():
             try:result=updater.check()
             except Exception as e:result=e
@@ -1106,19 +1391,19 @@ class Editor(QMainWindow):
         threading.Thread(target=worker,daemon=True).start()
     def checked(self,auto,info):
         self.checking=False
-        self.updatebutton.setText('Actualizaciones')
+        self.updatebutton.setText(T('Actualizaciones'))
         if isinstance(info,Exception):
-            self.updatebutton.setText('Reintentar búsqueda')
+            self.updatebutton.setText(T('Reintentar búsqueda'))
             if not auto:self.error(info)
             return
         if auto and not updater.should_notify(info):return
         available=info['available']
         dlg=QDialog(self)
-        dlg.setWindowTitle('Actualizaciones')
+        dlg.setWindowTitle(T('Actualizaciones'))
         dlg.resize(510,440)
         box=layout(dlg,pad=22)
         label(box,'FRAMEFORGE STUDIO   /   '+updater.VERSION,'mint')
-        label(box,'Disponible '+info['latest'] if available else 'Estás al día','title')
+        label(box,T('Disponible')+' '+info['latest'] if available else 'Estás al día','title')
         notes=QTextEdit()
         notes.setReadOnly(True)
         notes.setPlainText(info['notes'] if available else (ROOT/'NOTES.txt').read_text('utf-8'))
@@ -1143,8 +1428,9 @@ class Editor(QMainWindow):
         self.modified=False
         self.close()
     def closeEvent(self,e):
+        self.stop_audio()
         if self.busy:
-            self.status.setText('Espera a que termine la operación o pulsa Cancelar.')
+            self.status.setText(T('Espera a que termine la operación o pulsa Cancelar.'))
             e.ignore()
         elif not self.discard():e.ignore()
         else:

@@ -267,6 +267,19 @@ def run(frames,marks,folder,d,cancel,report,reuse=False):
     if reuse:return
     if not any(p[3] for points in marks.values() for p in points):raise ValueError('Marca el objeto con clic izquierdo.')
     mode=d['mode']
+    if not d.get('track',True) and len(frames)>1:
+        keys=sorted(i for i,group in marks.items() if group)
+        if any(not any(p[3] for p in marks[i]) for i in keys):raise ValueError('Incluye una marca positiva en cada cuadro guía.')
+        folder.mkdir(exist_ok=True,parents=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            for j,k in enumerate(keys):
+                target=Path(tmp)/str(k)
+                run([frames[k]],{0:marks[k]},target,dict(d,track=True),cancel,report)
+                for i in range(k if j else 0,keys[j+1] if j+1<len(keys) else len(frames)):
+                    engine.check(cancel)
+                    shutil.copyfile(target/'000000.png',folder/f'{i:06}.png')
+                report(100*(j+1)/len(keys),'Cuadro guía '+str(k+1))
+        return
     if mode=='Ligero':
         try:return light(frames,marks,folder,d,cancel,report)
         except Exception as exc:

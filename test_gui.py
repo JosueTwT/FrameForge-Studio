@@ -74,7 +74,7 @@ assert win.clip.data['scale']==100 and not errors,errors
 win.modified=False
 win.close()
 from unittest.mock import patch
-with patch.object(updater,'check',return_value=dict(available=True,latest='2.3.0',notes='Prueba de notas')),patch.object(updater,'save_skip') as skip,patch.object(updater,'should_notify',return_value=True):
+with patch.object(updater,'check',return_value=dict(available=True,latest='2.4.0',notes='Prueba de notas')),patch.object(updater,'save_skip') as skip,patch.object(updater,'should_notify',return_value=True):
     win=Editor(True)
     win.show()
     def dismiss():
@@ -91,7 +91,7 @@ with patch.object(updater,'check',return_value=dict(available=True,latest='2.3.0
     while not skip.called and time.time()<end:
         app.processEvents()
         time.sleep(.02)
-    skip.assert_called_once_with('2.3.0')
+    skip.assert_called_once_with('2.4.0')
     t.stop()
     win.close()
     print('Startup notification and notes OK')
@@ -131,10 +131,55 @@ def visit():
                 assert not dlg.grab().isNull()
         seen.append(dlg.windowTitle())
     finally:dlg.reject()
-for method in (win.guide,win.models,win.export):
+win.guide()
+for i in range(len(win.steps)):win.show_step(i)
+win.end_tour()
+for method in (win.models,win.export):
     QTimer.singleShot(60,visit)
     method()
-assert len(seen)==3,seen
+assert len(seen)==2,seen
 win.modified=False
 win.close()
 print('Guide, model picker, Auto tracking, four export settings OK')
+with tempfile.TemporaryDirectory() as testing,patch.object(language,'pref',Path(testing)/'language.txt'):
+    win=Editor(False)
+    win.show()
+    win.locale.setCurrentIndex(1)
+    assert win.paint_buttons[1].text()=='Brush' and language.pref.read_text()=='en'
+    win.locale.setCurrentIndex(0)
+    assert win.paint_buttons[1].text()=='Pincel' and language.pref.read_text()=='es'
+    src=win.base/'paint'
+    src.mkdir()
+    frames=[]
+    for j in range(6):
+        f=src/f'{j:06}.png'
+        image=Image.new('RGB',(80,60))
+        image.paste('red',(5+j,5,50,40))
+        image.save(f)
+        frames.append(f)
+    c=studio.Clip(src,studio.fresh('anim',10,'Ligero'),frames)
+    c.data.update(device='cpu',track=False)
+    win.clips=[c]
+    win.select(0)
+    win.mark(21,23,True)
+    def select_frames():
+        dlg=app.activeModalWidget()
+        items=dlg.findChild(QListWidget)
+        items.item(3).setSelected(True)
+        items.item(5).setSelected(True)
+        next(b for b in dlg.findChildren(QPushButton) if b.text().startswith('Copiar')).click()
+    QTimer.singleShot(100,select_frames)
+    win.anchors()
+    assert sorted(c.data['marks'])==[0,3,5]
+    win.seek(2)
+    win.preview()
+    wait()
+    assert c.preview[1].getchannel('A').getbbox()[0]==5
+    win.retouch(2)
+    win.paint_at([[21,23]])
+    assert c.data['paint'][2][0][0] is False
+    win.undo_paint()
+    assert not c.data['paint']
+    win.modified=False
+    win.close()
+    print('Languages, keyframe selection and held preview, paint undo OK')

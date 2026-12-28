@@ -2,6 +2,7 @@
   [string]$SourcePath = "",
   [string]$TargetDir = "$env:LOCALAPPDATA\Programs\FrameForge",
   [ValidateSet('CPU','GPU','Color','Update')][string]$Mode='CPU',
+  [string]$Language='',
   [switch]$ManagedBySetup
 )
 $ErrorActionPreference='Stop'
@@ -23,7 +24,7 @@ if ($Mode -eq 'Update') {
 if ($SourcePath -ne $TargetDir) {
   if ((Test-Path -LiteralPath $TargetDir) -and !(Test-Path -LiteralPath (Join-Path $TargetDir 'app.py')) -and @(Get-ChildItem -LiteralPath $TargetDir -Force).Count -gt 0) { throw 'Selecciona una carpeta vacía o una instalación existente de FrameForge.' }
   New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-  foreach ($name in @('motors.py','studio.py','title.json','NOTES.txt','app.py','engine.py','updater.py','updates.json','FrameForge.ico','LEEME.txt','Instalar.bat','Iniciar.bat','Instalador')) {
+  foreach ($name in @('language.py','motors.py','studio.py','title.json','NOTES.txt','app.py','engine.py','updater.py','updates.json','FrameForge.ico','LEEME.txt','Instalar.bat','Iniciar.bat','Instalador')) {
     $item=Join-Path $SourcePath $name
     if (Test-Path -LiteralPath $item) { Copy-Item -LiteralPath $item -Destination $TargetDir -Recurse -Force }
   }
@@ -103,6 +104,11 @@ if (!$ManagedBySetup -and !(Test-Path -LiteralPath (Join-Path $TargetDir "unins0
     $sc.Description='FrameForge Studio'
     $sc.Save()
   }
+}
+if ($Mode -ne 'Update' -and $Language) {
+  $locale='es'
+  if ($Language -eq 'english') { $locale='en' }
+  Set-Content -LiteralPath (Join-Path $TargetDir 'language.txt') -Value $locale -Encoding ASCII
 }
 if ($Mode -in @('CPU','GPU')) {
   & $vp (Join-Path $TargetDir 'app.py') --models

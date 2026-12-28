@@ -1,4 +1,4 @@
-FrameForge Studio 2.2.0 | Windows 10/11 x64
+FrameForge Studio 2.3.0 | Windows 10/11 x64
 
 Extrae todo el ZIP y ejecuta Instalar.bat. Si ya tienes FrameForge, cierra el editor primero.
 El instalador usa internet para preparar Python 3.11, Qt, FFmpeg y el motor elegido.
@@ -10,3 +10,16 @@ Para un PNG transparente elige Original. Para SAM 2 añade puntos verdes con cli
 Para Bedrock exporta la animación seleccionada y abre el .mcpack. En proyectos antiguos usa Restablecer HUD para aplicar los valores nuevos. Activa el paquete y copia el comando de comandos.txt sin cambiar los espacios. El mapa debe enviar el título al morir.
 El HUD adapta el ejemplo de Darkbasement Studio (Elmamthim, Senyugamer y Viruz).
 Consulta NOTES.txt para ver las novedades. Registro local en %LOCALAPPDATA%\FrameForge\diagnostico.log
+
+FrameForge Studio 2.3.0 · Cuadros guía, pincel y sonido
+
+• Elige Español o English al instalar y cambia desde la barra superior. Pulsa F1 para recorrer el editor.
+• Color toma muestras sin rastrear objetos. Con IA o Rápido puedes seguir el movimiento o mantener una máscara fija entre cuadros guía.
+• Controla varios cuadros con Ctrl o Mayús. Copia las marcas del objeto, corrígelas y comprueba el resultado con F5.
+• Pincel recupera el original y Borrador oculta píxeles solo en el cuadro actual. Ctrl+Z deshace el último retoque de ese cuadro.
+• Guarda un sonido por animación con volumen y retraso. Exporta WebM con audio o un complemento Bedrock con funciones.
+• Para Bedrock activa ambos paquetes y usa el comando de funciones.txt dentro del juego. El .mcpack independiente solo contiene la parte visual.
+
+Guarda una copia de los proyectos antiguos antes de editarlos. Algunas salidas requieren mucho espacio temporal. La prueba final del sonido y el HUD depende del cliente de Bedrock.
+
+English: Extract the ZIP, run Instalar.bat and choose English. Press F1 for the interactive tour.

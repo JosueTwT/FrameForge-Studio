@@ -1,4 +1,4 @@
-﻿#define AppVersion "2.2.0"
+﻿#define AppVersion "2.3.0"
 [Setup]
 AppId=FrameForgeStudio.JosueTwT
 AppName=FrameForge Studio
@@ -21,15 +21,20 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
 
+ShowLanguageDialog=yes
+
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
 [Tasks]
-Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
 Source: "..\studio.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\motors.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\language.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\title.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\NOTES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\app.py"; DestDir: "{app}"; Flags: ignoreversion
@@ -46,9 +51,10 @@ Name: "{group}\FrameForge Studio"; Filename: "{app}\.venv\Scripts\pythonw.exe"; 
 Name: "{autodesktop}\FrameForge Studio"; Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; AppUserModelID: "JosueTwT.FrameForge.Studio"; IconFilename: "{app}\FrameForge.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; Description: "Abrir FrameForge Studio"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\.venv\Scripts\pythonw.exe"; Parameters: """{app}\app.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,FrameForge Studio}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
+Type: files; Name: "{app}\language.txt"
 Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\__pycache__"
 Type: files; Name: "{app}\install-profile.json"
@@ -61,22 +67,27 @@ var
   CommandLine: String;
   InstallProgress: TOutputProgressWizardPage;
 
+function LocalText(SpanishText, EnglishText: String): String;
+begin
+  if ActiveLanguage = 'english' then Result := EnglishText else Result := SpanishText;
+end;
+
 procedure InitializeWizard;
 var
   Previous: String;
 begin
-  MotorPage := CreateInputOptionPage(wpSelectDir, 'Motor de procesamiento',
-    'Elige cómo procesar los videos',
-    'La elección se puede cambiar desde FrameForge. La instalación descarga los componentes necesarios. CPU es compatible con Intel y AMD sin CUDA.',
+  MotorPage := CreateInputOptionPage(wpSelectDir, LocalText('Motor de procesamiento', 'Processing engine'),
+    LocalText('Elige cómo procesar los videos', 'Choose how to process videos'),
+    LocalText('La elección se puede cambiar desde FrameForge. La instalación descarga los componentes necesarios. CPU es compatible con Intel y AMD sin CUDA.', 'You can change this later. Setup will download the required components. CPU supports Intel and AMD without CUDA.'),
     True, False);
-  MotorPage.Add('CPU + SAM 2 — IA para cualquier objeto, sin CUDA');
-  MotorPage.Add('NVIDIA + SAM 2 — GPU compatible; también admite CPU');
-  MotorPage.Add('Ligero (Color) — puntos, trazos y movimiento sin CUDA');
+  MotorPage.Add(LocalText('CPU + SAM 2 — IA para cualquier objeto, sin CUDA', 'CPU + SAM 2 — AI without CUDA'));
+  MotorPage.Add(LocalText('NVIDIA + SAM 2 — GPU compatible; también admite CPU', 'NVIDIA + SAM 2 — compatible GPU and CPU'));
+  MotorPage.Add(LocalText('Ligero (Color) — puntos, trazos y movimiento sin CUDA', 'Light (Color) — points, strokes and motion without CUDA'));
   MotorPage.SelectedValueIndex := 0;
   Previous := GetPreviousData('Motor', 'CPU');
   if Previous = 'GPU' then MotorPage.SelectedValueIndex := 1;
   if Previous = 'Color' then MotorPage.SelectedValueIndex := 2;
-  InstallProgress := CreateOutputProgressPage('Preparando componentes', 'Python, FFmpeg y el motor seleccionado');
+  InstallProgress := CreateOutputProgressPage(LocalText('Preparando componentes', 'Preparing components'), LocalText('Python, FFmpeg y el motor seleccionado', 'Python, FFmpeg and the selected engine'));
 end;
 
 function SelectedMotor: String;
@@ -98,15 +109,15 @@ begin
     Motor := SelectedMotor;
     CommandLine := '-NoProfile -ExecutionPolicy Bypass -File "' +
       ExpandConstant('{app}\Instalador\install-core.ps1') +
-      '" -Mode ' + Motor + ' -ManagedBySetup -TargetDir "' + ExpandConstant('{app}') + '"';
-    InstallProgress.SetText('Instalando el motor ' + Motor + '…', 'Puede tardar varios minutos. Consulta los mensajes de la consola.');
+      '" -Mode ' + Motor + ' -Language ' + ActiveLanguage + ' -ManagedBySetup -TargetDir "' + ExpandConstant('{app}') + '"';
+    InstallProgress.SetText(LocalText('Instalando el motor ', 'Installing engine ') + Motor + '…', LocalText('Puede tardar varios minutos. Consulta los mensajes de la consola.', 'This may take several minutes. See console for details.'));
     InstallProgress.Show;
     try
       if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
          CommandLine, ExpandConstant('{app}'), SW_SHOW, ewWaitUntilTerminated, Code) then
-        RaiseException('No pudo iniciarse el instalador de dependencias.');
+        RaiseException(LocalText('No pudo iniciarse el instalador de dependencias.', 'Could not start dependency setup.'));
       if Code <> 0 then
-        RaiseException('No se completó la instalación de dependencias. Ejecuta Setup de nuevo.');
+        RaiseException(LocalText('No se completó la instalación de dependencias. Ejecuta Setup de nuevo.', 'Dependency setup failed. Run Setup again.'));
     finally
       InstallProgress.Hide;
     end;
